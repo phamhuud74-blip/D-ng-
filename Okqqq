@@ -1,0 +1,2247 @@
+-- MENU MAY BAY v5.5 - PHAN 1/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = [==[
+if getgenv and getgenv().__MENU_MAYBAY then pcall(getgenv().__MENU_MAYBAY) end
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local VIM = game:GetService("VirtualInputManager")
+local PFS = game:GetService("PathfindingService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+local GuiService = game:GetService("GuiService")
+local lp = Players.LocalPlayer
+local pg = lp:WaitForChild("PlayerGui")
+local CFG = {
+ZoneName = "LaunchRegion",
+LaunchWords = {"launch", "throw"},
+MeterPath = {"PaperPlaneFlightGUI", "WindUp", "Percent"},
+JoystickPath = {"MobileFlightHUD", "Joystick", "FlightJoystick"},
+CandyPath = {"CandyFlightHUD", "CandyRow", "Candy", "Value"},
+HoldX = 0.58, HoldY = 0.47,
+ReleaseAt = 100,
+LeadTime = 0.02,
+MaxHold = 12,
+Probe = true,
+AutoScan = true,
+Learn = true,
+MaxItemSize = 14,
+AutoMaxSize = 9,
+LearnRadius = 30,
+CollectWords = {"coin", "candy", "potion", "orb", "gem", "cash", "money", "pickup",
+"collect", "reward", "token", "bonus", "boost", "gift", "crate",
+"crystal", "heart", "lollipop", "cane", "sweet"},
+AvoidWords = {"obstacle", "hazard", "spike", "trap", "wall", "lava",
+"enemy", "bomb", "rock", "cactus", "tree", "barrier"},
+PlaneAhead = 14,
+StickRange = 0.85,
+StickGain = 12,
+StickKD = 0.25,
+ScanRadius = 150,
+LookMin = 100,
+LookMax = 260,
+LookTime = 1.4,
+WingHalf = 7,
+BoxW = 14,
+BoxH = 5,
+MinAlt = 9,
+Dead = 1.5,
+Damp = 0.15,
+PlanEvery = 0.033,
+StrictObstacle = false,
+BlinkRange = 220,
+BlinkSide = 100,
+BlinkHeight = 60,
+BlinkCooldown = 0.45,
+BlinkClear = 10,
+CandyWords = {"candy", "lollipop", "cane", "sweet", "kẹo"},
+FoldLead = 0.05,
+FoldAutoEquip = false,
+EndNames = {"Finish", "FinishLine", "Finish Line", "End", "EndZone", "End Zone", "Goal", "MapEnd", "TheEnd"},
+EndMargin = 40,
+EndHeight = 40,
+EndSegments = 8,
+EndMaxHops = 6,
+EndWait = 0.8,
+BrainSafe = 6,
+BrainMax = 400,
+BrainEvery = 0.05,
+File = "MenuMayBay.json",
+Version = 5,
+}
+local S = {on = false, busy = false, dumping = false, mode = "mouse", launch = nil,
+good = {}, bad = {}, inv = nil, stickDown = false, stickPos = nil,
+joyMode = "touch", joyFlip = false, joyOK = false, flying = false,
+candy = {}, blink = 0, blinks = 0,
+fold = 0, foldFire = true,
+brain = 1, kb = {},
+endMode = 0, endCount = 0}
+local gui, statusLabel, refreshMode
+local conns = {}
+local function setStatus(t)
+if statusLabel then statusLabel.Text = t end
+end
+local function saveCfg()
+if not writefile then return end
+pcall(function()
+writefile(CFG.File, HttpService:JSONEncode({
+ver = CFG.Version, launch = S.launch, mode = S.mode, good = S.good, bad = S.bad, inv = S.inv,
+joyMode = S.joyMode, joyFlip = S.joyFlip, joyOK = S.joyOK,
+candy = S.candy, blink = S.blink, fold = S.fold, foldFire = S.foldFire, auth = S.auth,
+brain = S.brain, kb = S.kb}))
+end)
+end
+local function loadCfg()
+if not (isfile and readfile) then return end
+pcall(function()
+if isfile(CFG.File) then
+local d = HttpService:JSONDecode(readfile(CFG.File))
+S.launch = d.launch
+S.mode = d.mode or S.mode
+if d.ver == CFG.Version then
+S.good = d.good or {}
+S.bad = d.bad or {}
+S.inv = d.inv
+S.joyMode = d.joyMode or S.joyMode
+S.joyFlip = d.joyFlip or false
+S.joyOK = d.joyOK or false
+S.candy = d.candy or {}
+S.blink = d.blink or 0
+S.fold = d.fold or 0
+S.auth = d.auth
+if d.brain ~= nil then S.brain = d.brain end
+if type(d.kb) == "table" then
+for k, e in pairs(d.kb) do
+if type(e) == "table" then
+S.kb[k] = {h = tonumber(e.h) or 0, o = tonumber(e.o) or 0,
+c = tonumber(e.c) or 0, s = tonumber(e.s) or 0}
+end
+end
+end
+if d.foldFire ~= nil then S.foldFire = d.foldFire end
+end
+end
+end)
+end
+loadCfg()
+local function hum() local c = lp.Character return c and c:FindFirstChildOfClass("Humanoid") end
+local function root() local c = lp.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function shown(o)
+while o and o ~= pg do
+if o:IsA("GuiObject") and not o.Visible then return false end
+if o:IsA("ScreenGui") and not o.Enabled then return false end
+o = o.Parent
+end
+return true
+end
+local texts = {}
+local function regText(d)
+if d:IsA("TextLabel") or d:IsA("TextButton") then texts[d] = true end
+end
+for _, d in ipairs(pg:GetDescendants()) do regText(d) end
+conns[#conns + 1] = pg.DescendantAdded:Connect(regText)
+conns[#conns + 1] = pg.DescendantRemoving:Connect(function(d) texts[d] = nil end)
+local function eachText(fn)
+for d in pairs(texts) do
+if d.Text ~= "" and d.TextTransparency < 0.9
+and d:FindFirstAncestorOfClass("ScreenGui")
+and not (gui and d:IsDescendantOf(gui)) and shown(d) then
+if fn(d, (d.Text:gsub("<[^>]+>", ""))) then return end
+end
+end
+end
+local function textHas(...)
+local pats, found = {...}, false
+eachText(function(_, t)
+t = t:upper()
+for _, p in ipairs(pats) do
+if t:find(p) then found = true return true end
+end
+end)
+return found
+end
+local function resolve(t)
+local o = pg
+for _, n in ipairs(t or {}) do o = o and o:FindFirstChild(n) end
+return o
+end
+local zoneCache, zoneTried = nil, 0
+local function zonePart()
+if zoneCache and zoneCache.Parent then return zoneCache end
+zoneCache = nil
+if tick() - zoneTried < 5 then return nil end
+zoneTried = tick()
+local z = workspace:FindFirstChild(CFG.ZoneName, true)
+if z and z:IsA("BasePart") then zoneCache = z end
+return zoneCache
+end
+local function inZone()
+local z = zonePart()
+if z then
+local r = root()
+if not r then return false end
+local rel = z.CFrame:PointToObjectSpace(r.Position)
+local h = z.Size / 2
+return math.abs(rel.X) <= h.X + 2 and math.abs(rel.Y) <= h.Y + 6 and math.abs(rel.Z) <= h.Z + 2
+end
+return textHas("CLICK TO CHARGE", "HOLD THE SCREEN")
+end
+local function flightDone() return textHas("FLIGHT COMPLETE", "TOTAL DISTANCE") end
+local function inFlight()
+local r = false
+eachText(function(_, t)
+t = t:upper()
+if t:find("%d%s*STUDS") and not t:find("TOTAL") then r = true return true end
+end)
+return r
+end
+local function readPct(l)
+local t = (l.Text:gsub("<[^>]+>", "")):gsub("%s", "")
+return tonumber(t:match("^(%-?%d+%.?%d*)%%$"))
+end
+local function detectMeter(dur)
+local stats, t0 = {}, tick()
+while tick() - t0 < dur do
+eachText(function(l, t)
+local n = tonumber((t:gsub("%s", "")):match("^(%-?%d+%.?%d*)%%$"))
+if n then
+local s = stats[l]
+if not s then stats[l] = {v = n, ch = 0}
+elseif s.v ~= n then s.v = n s.ch += 1 end
+end
+end)
+task.wait(0.03)
+end
+local best, bc = nil, 1
+for l, s in pairs(stats) do
+if s.ch > bc then best, bc = l, s.ch end
+end
+return best
+end
+local function inputDown(x, y, id, mode)
+if (mode or S.mode) == "touch" then
+pcall(function() VIM:SendTouchEvent(id, 0, x, y) end)
+else
+pcall(function() VIM:SendMouseButtonEvent(x, y, 0, true, game, 0) end)
+end
+end
+local function inputMove(x, y, id, mode)
+if (mode or S.mode) == "touch" then
+pcall(function() VIM:SendTouchEvent(id, 1, x, y) end)
+else
+pcall(function() VIM:SendMouseMoveEvent(x, y, game) end)
+end
+end
+local function inputUp(x, y, id, mode)
+if (mode or S.mode) == "touch" then
+pcall(function() VIM:SendTouchEvent(id, 2, x, y) end)
+else
+pcall(function() VIM:SendMouseButtonEvent(x, y, 0, false, game, 0) end)
+end
+end
+local function joyObj()
+local b = resolve(CFG.JoystickPath) or pg:FindFirstChild("FlightJoystick", true)
+if b and b:IsA("GuiObject") then return b end
+return nil
+end
+local function joyInfo()
+local b = joyObj()
+if not b then return nil end
+local sg = b:FindFirstAncestorOfClass("ScreenGui")
+local ignores = (sg and sg.IgnoreGuiInset) and true or false
+if S.joyFlip then ignores = not ignores end
+local off = ignores and 0 or GuiService:GetGuiInset().Y
+local p, s = b.AbsolutePosition, b.AbsoluteSize
+return Vector2.new(p.X + s.X / 2, p.Y + s.Y / 2 + off), math.min(s.X, s.Y) / 2
+end
+local function stickSet(dx, dy)
+if dx == 0 and dy == 0 then
+if S.stickDown and S.stickPos then inputUp(S.stickPos.X, S.stickPos.Y, 21, S.stickMode) end
+S.stickDown = false
+return true
+end
+local c, R = joyInfo()
+if not c then return false end
+local m = math.sqrt(dx * dx + dy * dy)
+if m > 1 then dx, dy = dx / m, dy / m end
+local tx = c.X + dx * R * CFG.StickRange
+local ty = c.Y - dy * R * CFG.StickRange
+if S.stickDown and S.stickMode ~= S.joyMode then
+inputUp(S.stickPos.X, S.stickPos.Y, 21, S.stickMode)
+S.stickDown = false
+end
+if not S.stickDown then
+S.stickMode = S.joyMode
+inputDown(c.X, c.Y, 21, S.stickMode)
+S.stickDown = true
+end
+inputMove(tx, ty, 21, S.stickMode)
+S.stickPos = Vector2.new(tx, ty)
+return true
+end
+local function hasWord(str, list)
+str = str:lower()
+for _, w in ipairs(list) do
+if str:find(w, 1, true) then return true end
+end
+return false
+end
+local function launchPos()
+local z = zonePart()
+if z then return Vector3.new(z.Position.X, z.Position.Y - z.Size.Y / 2 + 3, z.Position.Z) end
+if S.launch then return Vector3.new(S.launch[1], S.launch[2], S.launch[3]) end
+local best, bs
+for _, d in ipairs(workspace:GetDescendants()) do
+if d:IsA("BasePart") and hasWord(d.Name, CFG.LaunchWords) then
+local score = d.Size.X * d.Size.Z
+if not d.CanCollide then score = score * 1.5 end
+if not bs or score > bs then best, bs = d, score end
+end
+end
+if best then
+return Vector3.new(best.Position.X, best.Position.Y - best.Size.Y / 2 + 3, best.Position.Z)
+end
+end
+local function walkTo(pos)
+local h, r = hum(), root()
+if not (h and r) then return false end
+local path = PFS:CreatePath({AgentRadius = 2, AgentHeight = 5, AgentCanJump = true})
+local ok = pcall(function() path:ComputeAsync(r.Position, pos) end)
+if ok and path.Status == Enum.PathStatus.Success then
+for _, wp in ipairs(path:GetWaypoints()) do
+if not S.on or inZone() then break end
+if wp.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
+h:MoveTo(wp.Position)
+local t0 = tick()
+while S.on and (r.Position - wp.Position).Magnitude > 4 and tick() - t0 < 3 do task.wait(0.1) end
+end
+else
+h:MoveTo(pos)
+local t0 = tick()
+while S.on and (r.Position - pos).Magnitude > 5 and tick() - t0 < 12 and not inZone() do task.wait(0.2) end
+end
+return inZone() or (r.Position - pos).Magnitude < 8
+end
+local function goToLaunch()
+local pos = launchPos()
+if not pos then
+setStatus("Không thấy Launch Zone. Đứng ở đó rồi bấm 'Lưu vị trí phóng'")
+task.wait(1.5)
+return false
+end
+setStatus("Đang đi tới Launch Zone...")
+return walkTo(pos)
+end
+local function charge()
+local vp = workspace.CurrentCamera.ViewportSize
+local x, y = vp.X * CFG.HoldX, vp.Y * CFG.HoldY
+inputDown(x, y, 1)
+local t0 = tick()
+local l
+repeat
+l = resolve(CFG.MeterPath)
+if l and l:IsA("TextLabel") then break end
+l = nil
+task.wait(0.03)
+until tick() - t0 > 0.6
+if not l then l = detectMeter(0.5) end
+if not l then
+setStatus("Không thấy thanh %. Bấm Dump rồi gửi mình nhé")
+task.wait(1.5)
+inputUp(x, y, 1)
+return false
+end
+local last, lastT, vel, still, changes = nil, nil, 0, nil, 0
+while S.on and tick() - t0 < CFG.MaxHold do
+RunService.RenderStepped:Wait()
+local v = readPct(l)
+local now = tick()
+if v then
+if last then
+if v ~= last then
+changes += 1
+still = nil
+else
+still = still or now
+end
+if now > lastT then vel = vel * 0.5 + ((v - last) / (now - lastT)) * 0.5 end
+end
+last, lastT = v, now
+if changes >= 3 then
+setStatus("Nạp lực: " .. tostring(v) .. "%")
+if v >= CFG.ReleaseAt or v + math.max(vel, 0) * CFG.LeadTime >= CFG.ReleaseAt then
+inputUp(x, y, 1)
+return true, v
+end
+if still and now - still > 0.8 and v >= 90 then
+inputUp(x, y, 1)
+return true, v
+end
+elseif now - t0 > 2 then
+break
+end
+end
+end
+inputUp(x, y, 1)
+if S.on and changes < 3 then
+S.mode = (S.mode == "mouse") and "touch" or "mouse"
+if refreshMode then refreshMode() end
+saveCfg()
+setStatus("Giữ màn hình chưa ăn, đã đổi kiểu nhập sang " .. S.mode:upper())
+task.wait(1)
+end
+return false
+end
+local function inCharacter(p)
+local m = p:FindFirstAncestorOfClass("Model")
+while m do
+if m:FindFirstChildOfClass("Humanoid") then return true end
+m = m.Parent and m.Parent:FindFirstAncestorOfClass("Model")
+end
+return false
+end
+local function keyOf(p)
+local s = p.Size
+return ("%s|%s|%s|%d"):format(p.Name, p.Parent and p.Parent.Name or "", p.ClassName,
+]==]
+-- MENU MAY BAY v5.5 - PHAN 2/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = getgenv().MMB .. [==[
+math.floor(math.max(s.X, s.Y, s.Z) + 0.5))
+end
+local function isCollectible(p)
+local s = p.Size
+local big = math.max(s.X, s.Y, s.Z)
+if big > 60 then return false end
+local par = p.Parent
+local n = p.Name .. " " .. (par and par.Name or "") .. " " .. ((par and par.Parent) and par.Parent.Name or "")
+if hasWord(n, CFG.AvoidWords) then return false end
+local named = hasWord(n, CFG.CollectWords)
+if big > CFG.MaxItemSize and not named then return false end
+local k = keyOf(p)
+if S.bad[k] then return false end
+if S.good[k] or named then return not inCharacter(p) end
+if CFG.AutoScan and not p.CanCollide and big <= CFG.AutoMaxSize and p:FindFirstChild("TouchInterest") then
+return not inCharacter(p)
+end
+return false
+end
+local track, goneLog, lastDestr, lastCandy, lastPlus = {}, {}, nil, nil, nil
+local curExcl = {}
+local onHit = nil
+local brainHit, brainPick = nil, nil
+local function resetLearn()
+track, goneLog, lastDestr, lastCandy, lastPlus = {}, {}, nil, nil, nil
+end
+local function trackStep(now, pos)
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+local count = 0
+for _ in pairs(track) do count += 1 end
+for _, p in ipairs(workspace:GetPartBoundsInRadius(pos, CFG.LearnRadius, op)) do
+if count < 150 and not track[p] and not p.CanCollide then
+local s = p.Size
+if math.max(s.X, s.Y, s.Z) <= CFG.MaxItemSize and not inCharacter(p) then
+track[p] = {pos = p.Position, tr = p.Transparency, key = keyOf(p)}
+count += 1
+end
+end
+end
+for p, info in pairs(track) do
+if not p:IsDescendantOf(workspace)
+or (info.tr < 0.9 and p.Transparency > 0.95)
+or (p.Position - info.pos).Magnitude > 30 then
+goneLog[#goneLog + 1] = {key = info.key, t = now, d = (info.pos - pos).Magnitude}
+track[p] = nil
+elseif (info.pos - pos).Magnitude > CFG.LearnRadius * 2.5 then
+track[p] = nil
+end
+end
+for i = #goneLog, 1, -1 do
+if now - goneLog[i].t > 3 then table.remove(goneLog, i) end
+end
+end
+local function pickupEvent(now, candy)
+local near = {}
+for _, g in ipairs(goneLog) do
+if now - g.t < 1.8 and g.d < 25 then near[#near + 1] = g end
+end
+table.sort(near, function(a, b) return a.d < b.d end)
+if brainPick and #near > 0 then pcall(brainPick, near) end
+local changed = nil
+for i = 1, math.min(#near, 2) do
+local k = near[i].key
+if not S.bad[k] then
+if not S.good[k] then
+S.good[k] = true
+changed = changed or k
+end
+if candy and not S.candy[k] then
+S.candy[k] = true
+changed = changed or k
+end
+end
+end
+if changed then
+saveCfg()
+setStatus((candy and "Đã học loại kẹo: " or "Đã học loại đồ nhặt: ") .. changed)
+end
+end
+local function hitEvent(now)
+if onHit then pcall(onHit, now) end
+if brainHit then pcall(brainHit, now) end
+local n = 0
+for _, g in ipairs(goneLog) do
+if now - g.t < 1.2 and g.d < 15 and not S.good[g.key] then
+S.bad[g.key] = true
+n += 1
+end
+end
+if n > 0 then saveCfg() end
+end
+local function scanEvents(now)
+local fresh, freshCandy = false, false
+local cl = resolve(CFG.CandyPath)
+if cl and cl:IsA("TextLabel") then
+local n = tonumber((cl.Text:gsub("[^%d]", "")))
+if n then
+if lastCandy and n > lastCandy then fresh, freshCandy = true, true end
+lastCandy = n
+end
+end
+local cur, destr = {}, nil
+eachText(function(l, t)
+local u = t:upper()
+if t:find("^%s*%+%s*%d") and not u:find("COIN") then
+cur[l] = t
+if lastPlus and lastPlus[l] ~= t then
+fresh = true
+if u:find("CANDY") then freshCandy = true end
+end
+end
+local a = u:match("DESTRUCTION[^%d]*(%d+)%s*/")
+if a then destr = tonumber(a) end
+end)
+lastPlus = cur
+if fresh then pickupEvent(now, freshCandy) end
+if destr then
+if lastDestr and destr < lastDestr then hitEvent(now) end
+lastDestr = destr
+end
+end
+local brainDirty, brainLastFlush = false, 0
+local function kbEntry(key, create)
+local e = S.kb[key]
+if not e and create then
+e = {h = 0, o = 0, c = 0, s = 0}
+S.kb[key] = e
+end
+return e
+end
+local function kbCount()
+local n = 0
+for _ in pairs(S.kb) do n += 1 end
+return n
+end
+local function trimKb()
+local n = kbCount()
+if n <= CFG.BrainMax then return end
+local arr = {}
+for k, e in pairs(S.kb) do
+arr[#arr + 1] = {k = k, w = e.h * 1000 + e.c * 100 + e.o * 3 + e.s}
+end
+table.sort(arr, function(a, b) return a.w < b.w end)
+for i = 1, n - CFG.BrainMax do
+S.kb[arr[i].k] = nil
+end
+end
+local function brainVerdict(p)
+if S.brain ~= 1 then return nil end
+local e = S.kb[keyOf(p)]
+if not e then return nil end
+if e.h > 0 then return "lethal" end
+if e.c > 0 then return "pickup" end
+if e.o >= CFG.BrainSafe and not p.CanCollide then return "harmless" end
+return nil
+end
+local function brainFlush(now, force)
+if not brainDirty then return end
+if not force and now - brainLastFlush < 5 then return end
+brainLastFlush = now
+brainDirty = false
+trimKb()
+saveCfg()
+end
+brainPick = function(near)
+if S.brain ~= 1 then return end
+for i = 1, math.min(#near, 2) do
+local e = kbEntry(near[i].key, true)
+e.c += 1
+end
+brainDirty = true
+end
+local RP = RaycastParams.new()
+RP.FilterType = Enum.RaycastFilterType.Exclude
+pcall(function() RP.RespectCanCollide = false end)
+local ign = {}
+local obsCache, colCache, candyCache = {}, {}, {}
+local function resetFlightCaches()
+obsCache, colCache, candyCache = {}, {}, {}
+ign = {}
+local c = lp.Character
+if c then ign[#ign + 1] = c end
+local cam = workspace.CurrentCamera
+if cam then ign[#ign + 1] = cam end
+RP.FilterDescendantsInstances = ign
+curExcl = {}
+for i = 1, #ign do curExcl[i] = ign[i] end
+end
+local function isCol(p)
+local c = colCache[p]
+if c == nil then
+c = isCollectible(p) and true or false
+colCache[p] = c
+end
+return c
+end
+local function isObstacle(p)
+local c = obsCache[p]
+if c ~= nil then return c end
+c = true
+if p:IsA("Terrain") then
+c = true
+elseif p.Transparency > 0.9 then
+c = false
+elseif isCol(p) then
+c = false
+elseif inCharacter(p) then
+c = false
+elseif CFG.StrictObstacle and not (p.CanCollide or p:FindFirstChild("TouchInterest")) then
+c = false
+end
+if c and S.brain == 1 and not p:IsA("Terrain") then
+local v = brainVerdict(p)
+if v == "harmless" or v == "pickup" then c = false end
+end
+obsCache[p] = c
+return c
+end
+local selfPos = nil
+local function isSelfPart(r)
+if not selfPos then return false end
+if (r.Position - selfPos).Magnitude > 7 then return false end
+local s = r.Instance.Size
+return math.max(s.X, s.Y, s.Z) < 25
+end
+local function castObs(origin, dir)
+local len = dir.Magnitude
+if len < 0.1 then return len end
+for _ = 1, 5 do
+local r = workspace:Raycast(origin, dir, RP)
+if not r then return len end
+if isObstacle(r.Instance) and not isSelfPart(r) then return r.Distance end
+ign[#ign + 1] = r.Instance
+if #ign > 250 then
+resetFlightCaches()
+else
+RP.FilterDescendantsInstances = ign
+end
+end
+return len
+end
+local blockOK, blockFrame = nil, nil
+local function castBlock(cf, size, dir)
+local len = dir.Magnitude
+for _ = 1, 5 do
+local ok, r = pcall(function() return workspace:Blockcast(cf, size, dir, RP) end)
+if not ok then return nil end
+if not r then return len end
+if isObstacle(r.Instance) and not isSelfPart(r) then return r.Distance end
+ign[#ign + 1] = r.Instance
+if #ign > 250 then
+resetFlightCaches()
+else
+RP.FilterDescendantsInstances = ign
+end
+end
+return len
+end
+local function clearance(origin, dirUnit, len, offs)
+if blockOK ~= false and blockFrame then
+local cf = CFrame.fromMatrix(origin, blockFrame.RightVector, blockFrame.UpVector)
+local d = castBlock(cf, Vector3.new(CFG.BoxW, CFG.BoxH, 1.5), dirUnit * len)
+if d ~= nil then
+blockOK = true
+return d
+end
+blockOK = false
+end
+local best = len
+for i = 1, #offs do
+local d = castObs(origin + offs[i], dirUnit * len)
+if d < best then best = d end
+end
+return best
+end
+local FRX = {-1, -0.66, -0.33, 0, 0.33, 0.66, 1}
+local FRY = {-1, 0, 1}
+local itemParts, lastItemScan, prevLane = {}, 0, nil
+local function resetPlan()
+itemParts, lastItemScan, prevLane = {}, 0, nil
+end
+local function scanItems(pcf, now)
+if now - lastItemScan < 0.12 then return end
+lastItemScan = now
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+local reach = CFG.ScanRadius
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(pcf * CFrame.new(0, 0, -reach / 2), Vector3.new(120, 90, reach), op)
+end)
+itemParts = {}
+if not ok then return end
+local tmp = {}
+for _, p in ipairs(parts) do
+if #tmp >= 60 then break end
+if isCol(p) then
+local rel = pcf:PointToObjectSpace(p.Position)
+local fd = -rel.Z
+if fd > 8 and math.abs(rel.X) <= fd * 0.7 + 10 and math.abs(rel.Y) <= 40 then
+tmp[#tmp + 1] = {p = p, s = fd + math.abs(rel.X) * 1.4 + math.abs(rel.Y) * 1.4}
+end
+end
+end
+table.sort(tmp, function(a, b) return a.s < b.s end)
+for i = 1, math.min(#tmp, 6) do itemParts[i] = tmp[i].p end
+end
+local function pickItem(pcf, origin, offs, alt, slopeX, slopeY)
+for _, p in ipairs(itemParts) do
+if p.Parent and p.Transparency < 0.95 then
+local rel = pcf:PointToObjectSpace(p.Position)
+local fd = -rel.Z
+if fd > 8 and math.abs(rel.X) <= fd * slopeX and math.abs(rel.Y) <= fd * slopeY + 3
+and (alt + rel.Y >= CFG.MinAlt or rel.Y >= 0) then
+local d = p.Position - origin
+local len = d.Magnitude
+if len > 1 then
+local c = clearance(origin, d.Unit, len + 25, offs)
+if c >= len + 15 then
+return rel.X, rel.Y
+end
+end
+end
+end
+end
+return nil
+end
+local function planStep(pcf, pos, speed, now, authX, authY)
+authX, authY = authX or 45, authY or 35
+local fwd, right, up = pcf.LookVector, pcf.RightVector, pcf.UpVector
+local sp = math.max(speed, 60)
+local L = math.clamp(sp * CFG.LookTime, CFG.LookMin, CFG.LookMax)
+local origin = pos + fwd * 12
+selfPos = pos
+blockFrame = pcf
+local wh = CFG.BoxW / 2
+local offs = {Vector3.zero, right * wh, -right * wh}
+local alt = castObs(pos, Vector3.new(0, -300, 0))
+local lowAlt = alt < CFG.MinAlt
+local slopeX = math.clamp(authX / sp, 0.06, 0.5) * 0.85
+local slopeY = math.clamp(authY / sp, 0.05, 0.4) * 0.85
+scanItems(pcf, now)
+local ix, iy = pickItem(pcf, origin, offs, alt, slopeX, slopeY)
+if ix then
+prevLane = nil
+return ix, iy, "nhặt đồ", 1
+end
+local centerClr = clearance(origin, fwd, L, offs)
+if centerClr >= L * 0.98 and not lowAlt then
+prevLane = nil
+return 0, 0, "thoáng", 1
+end
+local maxOx = math.max(L * slopeX, 12)
+local maxOy = math.max(L * slopeY, 8)
+local bestS, bi, bj, bx, by, bf = -1e9, 4, 2, 0, 0, 0
+for j, fy in ipairs(FRY) do
+local oy = fy * maxOy
+for i, fx in ipairs(FRX) do
+local ox = fx * maxOx
+local okAlt = (alt + oy >= CFG.MinAlt) or (oy > 0)
+if lowAlt then okAlt = oy > 0 end
+if okAlt then
+local dir = fwd * L + right * ox + up * oy
+local len = dir.Magnitude
+local frac = clearance(origin, dir / len, len, offs) / len
+local s = frac * 100 - math.abs(fx) * 6 - math.abs(fy) * 8
+if prevLane and prevLane[1] == i and prevLane[2] == j then s += 5 end
+if s > bestS then bestS, bi, bj, bx, by, bf = s, i, j, ox, oy, frac end
+end
+end
+end
+prevLane = {bi, bj}
+return bx, by, lowAlt and "lên cao" or "né vật cản", bf
+end
+local planeRoot, lastDetect, detecting = nil, 0, false
+local lastBlinkScan, lastBlink, lastCacheClear, blinkList = 0, 0, 0, {}
+local function resetBlink()
+planeRoot, lastDetect, detecting = nil, 0, false
+lastBlinkScan, lastBlink, lastCacheClear, blinkList = 0, 0, 0, {}
+end
+local function isCandy(p)
+local c = candyCache[p]
+if c ~= nil then return c end
+c = false
+if isCol(p) then
+if S.blink == 2 then
+c = true
+else
+local par = p.Parent
+local n = p.Name .. " " .. (par and par.Name or "") .. " " .. ((par and par.Parent) and par.Parent.Name or "")
+c = hasWord(n, CFG.CandyWords) or S.candy[keyOf(p)] == true
+end
+end
+candyCache[p] = c
+return c
+end
+local function detectPlane(pos, vel)
+detecting = true
+lastDetect = tick()
+local cam = workspace.CurrentCamera
+local found = nil
+local subj = cam.CameraSubject
+local sp = nil
+if subj then
+if subj:IsA("BasePart") then
+sp = subj
+elseif subj:IsA("Humanoid") then
+sp = subj.RootPart
+elseif subj:IsA("Model") then
+sp = subj.PrimaryPart
+end
+end
+if sp and (sp.Position - pos).Magnitude < 40 then found = sp end
+if not found and vel.Magnitude > 40 then
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = {cam}
+]==]
+-- MENU MAY BAY v5.5 - PHAN 3/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = getgenv().MMB .. [==[
+local ok, parts = pcall(function() return workspace:GetPartBoundsInRadius(pos, 30, op) end)
+if ok then
+local snap, n = {}, 0
+for _, p in ipairs(parts) do
+local s = p.Size
+if n < 150 and math.max(s.X, s.Y, s.Z) < 40 then
+snap[p] = p.Position
+n += 1
+end
+end
+local t0 = tick()
+task.wait(0.15)
+local want = vel.Magnitude * (tick() - t0)
+local vu = vel.Unit
+local bd = math.huge
+for p, p0 in pairs(snap) do
+if p.Parent then
+local d = p.Position - p0
+local m = d.Magnitude
+if m > want * 0.6 and m < want * 1.5 and d.Unit:Dot(vu) > 0.9 then
+local dist = (p0 - pos).Magnitude
+if dist < bd then found, bd = p, dist end
+end
+end
+end
+end
+end
+planeRoot = found
+detecting = false
+end
+local function spotSafe(p)
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+local ok, near = pcall(function() return workspace:GetPartBoundsInRadius(p.Position, CFG.BlinkClear, op) end)
+if not ok then return false end
+local grp = p.Parent
+if grp and not grp:IsA("Model") then grp = nil end
+for _, q in ipairs(near) do
+if q ~= p and not (grp and q:IsDescendantOf(grp)) and isObstacle(q) then
+local s = q.Size
+local floor = s.Y <= 8 and math.max(s.X, s.Z) >= 40
+if not floor then return false end
+end
+end
+return true
+end
+local function doBlink(p)
+local root = planeRoot
+local ar = root.AssemblyRootPart or root
+ar.CFrame = ar.CFrame + (p.Position - root.Position)
+if firetouchinterest then
+pcall(function()
+firetouchinterest(root, p, 0)
+firetouchinterest(root, p, 1)
+end)
+end
+lastBlink = tick()
+S.blinks += 1
+task.spawn(function()
+for _ = 1, 2 do
+RunService.Heartbeat:Wait()
+if root.Parent and p.Parent then
+local a = root.AssemblyRootPart or root
+a.CFrame = a.CFrame + (p.Position - root.Position)
+end
+end
+end)
+end
+local function blinkStep(pcf, pos, vel, now)
+if S.blink == 0 then return false end
+if not (planeRoot and planeRoot.Parent) then
+planeRoot = nil
+if not detecting and vel.Magnitude > 40 and now - lastDetect > 0.8 then
+task.spawn(detectPlane, pos, vel)
+end
+return false
+end
+if now - lastBlink < CFG.BlinkCooldown then return false end
+if now - lastBlinkScan >= 0.1 then
+lastBlinkScan = now
+if now - lastCacheClear > 2 then candyCache, lastCacheClear = {}, now end
+blinkList = {}
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+local L = CFG.BlinkRange
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(pcf * CFrame.new(0, 0, -L / 2),
+Vector3.new(CFG.BlinkSide * 2, CFG.BlinkHeight * 2, L), op)
+end)
+if ok then
+local tmp = {}
+for _, p in ipairs(parts) do
+if #tmp >= 80 then break end
+if p.Transparency < 0.95 and isCandy(p) then
+local rel = pcf:PointToObjectSpace(p.Position)
+local fd = -rel.Z
+if fd >= 6 and fd <= L then
+tmp[#tmp + 1] = {p = p, s = fd + (math.abs(rel.X) + math.abs(rel.Y)) * 0.6}
+end
+end
+end
+table.sort(tmp, function(a, b) return a.s < b.s end)
+for i = 1, math.min(#tmp, 4) do blinkList[i] = tmp[i].p end
+end
+end
+for _, p in ipairs(blinkList) do
+if p.Parent and p.Transparency < 0.95 and spotSafe(p) then
+doBlink(p)
+return true
+end
+end
+return false
+end
+local function snapGui(root)
+local t = {[root] = root.AbsolutePosition}
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") then t[d] = d.AbsolutePosition end
+end
+return t
+end
+local function guiShift(snap)
+local m = 0
+for d, p in pairs(snap) do
+if d.Parent then
+local dd = (d.AbsolutePosition - p).Magnitude
+if dd > m then m = dd end
+end
+end
+return m
+end
+local function probeInput()
+local b = joyObj()
+if not b then return false end
+local root = (b.Parent and b.Parent:IsA("GuiObject")) and b.Parent or b
+local other = (S.joyMode == "touch") and "mouse" or "touch"
+local combos = {
+{S.joyMode, S.joyFlip}, {other, S.joyFlip},
+{S.joyMode, not S.joyFlip}, {other, not S.joyFlip},
+}
+for _, cmb in ipairs(combos) do
+if not S.on then return false end
+S.joyMode, S.joyFlip = cmb[1], cmb[2]
+setStatus(("Thử joystick: %s%s ..."):format(S.joyMode:upper(), S.joyFlip and " (lệch)" or ""))
+local snap = snapGui(root)
+local best = 0
+for _ = 1, 8 do
+stickSet(1, 0)
+task.wait(0.04)
+best = math.max(best, guiShift(snap))
+end
+stickSet(0, 0)
+task.wait(0.15)
+if best > 3 then
+S.joyOK = true
+saveCfg()
+return true
+end
+end
+S.joyMode, S.joyFlip = "touch", false
+return false
+end
+local function pushStick(dx, dy, t)
+local cam = workspace.CurrentCamera
+local c0 = cam.CFrame
+local t0 = tick()
+while S.on and tick() - t0 < t do
+stickSet(dx, dy)
+RunService.RenderStepped:Wait()
+end
+return c0, cam.CFrame
+end
+local function probeAxes()
+setStatus("Đo hướng lái joystick (~2 giây)...")
+local c0, c1 = pushStick(1, 0, 0.5)
+local lat = (c1.Position - c0.Position):Dot(c0.RightVector)
+local yaw = c0.LookVector:Cross(c1.LookVector).Y
+local mx = lat - yaw * 150
+pushStick(-1, 0, 0.35)
+local c2, c3 = pushStick(0, 1, 0.5)
+local dy = (c3.Position - c2.Position).Y
+local pitch = c3.LookVector.Y - c2.LookVector.Y
+local my = dy + pitch * 150
+pushStick(0, -1, 0.35)
+stickSet(0, 0)
+local inv = S.inv or {x = 1, y = 1}
+local gotX, gotY = math.abs(mx) > 1.2, math.abs(my) > 1.2
+if gotX then inv.x = (mx > 0) and 1 or -1 end
+if gotY then inv.y = (my > 0) and 1 or -1 end
+S.inv = inv
+S.auth = {x = gotX and math.clamp(math.abs(lat) / 0.45, 20, 140) or 45,
+y = gotY and math.clamp(math.abs(dy) / 0.45, 15, 120) or 35}
+saveCfg()
+if not (gotX or gotY) then
+setStatus("Joystick không làm máy bay đổi hướng. Thử đổi 'Kiểu joystick' rồi 'Đo lại hướng lái'")
+task.wait(1.5)
+end
+return gotX or gotY
+end
+local foldRunning = false
+local function findText(pat)
+local found = nil
+eachText(function(d, t)
+if t:upper():find(pat) then
+found = d
+return true
+end
+end)
+return found
+end
+local function foldStep()
+local n, total = nil, nil
+eachText(function(_, t)
+local a, b = t:upper():match("STEP%s*(%d+)%s*/%s*(%d+)")
+if a then
+n, total = tonumber(a), tonumber(b)
+return true
+end
+end)
+return n, total
+end
+local function foldUiVisible()
+if foldStep() then return true end
+return textHas("FOLD COMPLETE", "GOOD FOLD", "FOLDING QUALITY", "CHOOSE YOUR PAPER")
+end
+local function foldRoot()
+local d = findText("^%s*FOLD!?%s*$") or findText("^%s*HIT!?%s*$") or findText("STEP%s*%d+%s*/")
+if d then return d:FindFirstAncestorOfClass("ScreenGui") end
+return nil
+end
+local function centerOf(o)
+local p, s = o.AbsolutePosition, o.AbsoluteSize
+return Vector2.new(p.X + s.X / 2, p.Y + s.Y / 2)
+end
+local function containsPt(o, pt)
+local p, s = o.AbsolutePosition, o.AbsoluteSize
+return pt.X >= p.X and pt.X <= p.X + s.X and pt.Y >= p.Y and pt.Y <= p.Y + s.Y
+end
+local function colorKind(c)
+local h, s, v = c:ToHSV()
+if s < 0.3 or v < 0.35 then return nil end
+if h < 0.04 or h > 0.95 then return "red" end
+if h < 0.19 then return "yellow" end
+if h < 0.46 then return "green" end
+return nil
+end
+local function findBar(root, label)
+local lc = centerOf(label)
+local col, grads = {}, {}
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") and shown(d) and not containsPt(d, lc) then
+local gr = d:FindFirstChildOfClass("UIGradient")
+if gr and not d:IsA("GuiButton") then grads[#grads + 1] = {d, gr} end
+if d.BackgroundTransparency < 0.6 and not d:IsA("GuiButton") then
+local k = colorKind(d.BackgroundColor3)
+local s = d.AbsoluteSize
+if k and s.X >= 2 and s.Y >= 2 and s.X <= 800 and s.Y <= 800 then
+local p = d.AbsolutePosition
+col[#col + 1] = {k = k, x1 = p.X, y1 = p.Y, x2 = p.X + s.X, y2 = p.Y + s.Y}
+end
+end
+end
+end
+local function touch(a, b)
+local m = 4
+return a.x1 <= b.x2 + m and b.x1 <= a.x2 + m and a.y1 <= b.y2 + m and b.y1 <= a.y2 + m
+end
+local best, bn = nil, 2
+for i, g in ipairs(col) do
+if g.k == "green" then
+local set, inSet = {g}, {[i] = true}
+local grew = true
+while grew do
+grew = false
+for j, o in ipairs(col) do
+if not inSet[j] then
+for _, m in ipairs(set) do
+if touch(o, m) then
+inSet[j] = true
+set[#set + 1] = o
+grew = true
+break
+end
+end
+end
+end
+end
+if #set > bn then best, bn = set, #set end
+end
+end
+if best then
+local x1, y1, x2, y2 = math.huge, math.huge, -math.huge, -math.huge
+local gx1, gy1, gx2, gy2 = math.huge, math.huge, -math.huge, -math.huge
+for _, o in ipairs(best) do
+x1, y1 = math.min(x1, o.x1), math.min(y1, o.y1)
+x2, y2 = math.max(x2, o.x2), math.max(y2, o.y2)
+if o.k == "green" then
+gx1, gy1 = math.min(gx1, o.x1), math.min(gy1, o.y1)
+gx2, gy2 = math.max(gx2, o.x2), math.max(gy2, o.y2)
+end
+end
+local h = (x2 - x1) >= (y2 - y1)
+return {h = h, z1 = h and gx1 or gy1, z2 = h and gx2 or gy2, x1 = x1, y1 = y1, x2 = x2, y2 = y2}
+end
+for _, e in ipairs(grads) do
+local d, gr = e[1], e[2]
+local gmin, gmax, other = nil, nil, false
+for _, kp in ipairs(gr.Color.Keypoints) do
+local k = colorKind(kp.Value)
+if k == "green" then
+gmin = math.min(gmin or kp.Time, kp.Time)
+gmax = math.max(gmax or kp.Time, kp.Time)
+elseif k then
+other = true
+end
+end
+if gmin and other then
+if gmax - gmin < 0.03 then gmin, gmax = gmin - 0.03, gmax + 0.03 end
+local p, s = d.AbsolutePosition, d.AbsoluteSize
+local rot = gr.Rotation % 360
+local h = (rot <= 45 or rot >= 315 or (rot > 135 and rot < 225))
+local rev = (rot > 135 and rot < 315)
+local lo = h and p.X or p.Y
+local len = h and s.X or s.Y
+local a, b = gmin, gmax
+if rev then a, b = 1 - gmax, 1 - gmin end
+return {h = h, z1 = lo + a * len, z2 = lo + b * len,
+x1 = p.X, y1 = p.Y, x2 = p.X + s.X, y2 = p.Y + s.Y}
+end
+end
+return nil
+end
+local function findMarker(root, bar, label)
+local lc = centerOf(label)
+local snap = {}
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") and shown(d) and not d:IsA("GuiButton") and not containsPt(d, lc) then
+local s = d.AbsoluteSize
+local thin = (bar.h and s.X <= 20) or ((not bar.h) and s.Y <= 20)
+if thin and s.X > 0 and s.Y > 0 then
+local c = centerOf(d)
+if c.X >= bar.x1 - 40 and c.X <= bar.x2 + 40 and c.Y >= bar.y1 - 40 and c.Y <= bar.y2 + 40 then
+snap[d] = bar.h and c.X or c.Y
+end
+end
+end
+end
+task.wait(0.12)
+local best, bd = nil, 2
+for d, a0 in pairs(snap) do
+if d.Parent then
+local c = centerOf(d)
+local dd = math.abs((bar.h and c.X or c.Y) - a0)
+if dd > bd then best, bd = d, dd end
+end
+end
+return best
+end
+local function doTiming(label)
+local root = label:FindFirstAncestorOfClass("ScreenGui")
+if not root then return false, "no-gui" end
+local bar = findBar(root, label)
+if not bar then return false, "no-bar" end
+local marker = findMarker(root, bar, label)
+if not marker then return false, "no-marker" end
+local zc = (bar.z1 + bar.z2) / 2
+local half = math.max((bar.z2 - bar.z1) / 2, 2)
+local last, lastT, v = nil, nil, 0
+local t0 = tick()
+while S.fold > 0 and label.Parent and shown(label) and marker.Parent and tick() - t0 < 12 do
+RunService.RenderStepped:Wait()
+local now = tick()
+local c = centerOf(marker)
+local m = bar.h and c.X or c.Y
+local dt = lastT and (now - lastT) or 0
+if last and dt > 0 then v = v * 0.5 + ((m - last) / dt) * 0.5 end
+last, lastT = m, now
+local d = zc - m
+local ttc = (d * v > 0) and (math.abs(d) / math.max(math.abs(v), 1)) or math.huge
+if math.abs(d) <= math.max(2, half * 0.2) or ttc <= CFG.FoldLead + dt * 0.5 then
+return true
+end
+end
+return false, "timeout"
+end
+local function squarish(o)
+local s = o.AbsoluteSize
+local m = math.max(s.X, s.Y)
+return m >= 8 and m <= 700 and math.abs(s.X - s.Y) <= m * 0.12
+end
+local function findRings(root, label)
+local lc = centerOf(label)
+local snap = {}
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") and shown(d) and squarish(d) and not containsPt(d, lc)
+and not (d:IsA("TextLabel") and d.Text ~= "") then
+snap[d] = d.AbsoluteSize.X
+end
+end
+task.wait(0.12)
+local mover, md = nil, 1.5
+for d, s0 in pairs(snap) do
+if d.Parent then
+local dd = math.abs(d.AbsoluteSize.X - s0)
+if dd > md then mover, md = d, dd end
+end
+end
+if not mover then return nil end
+local mc = centerOf(mover)
+local m1 = mover.AbsoluteSize.X
+local dirn = (m1 > snap[mover]) and 1 or -1
+local target, td = nil, math.huge
+for d, s0 in pairs(snap) do
+if d ~= mover and d.Parent and math.abs(d.AbsoluteSize.X - s0) < 0.5 and (centerOf(d) - mc).Magnitude <= 10 then
+local ahead = (d.AbsoluteSize.X - m1) * dirn
+]==]
+-- MENU MAY BAY v5.5 - PHAN 4/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = getgenv().MMB .. [==[
+if ahead > 0 and ahead < td then target, td = d, ahead end
+end
+end
+if not target then return nil end
+return mover, target
+end
+local function doRing(label)
+local root = label:FindFirstAncestorOfClass("ScreenGui")
+if not root then return false, "no-gui" end
+local mover, target = findRings(root, label)
+if not mover then return false, "no-rings" end
+local last, lastT, rate = mover.AbsoluteSize.X, tick(), 0
+local t0 = tick()
+while S.fold > 0 and label.Parent and shown(label) and mover.Parent and target.Parent and tick() - t0 < 10 do
+RunService.RenderStepped:Wait()
+local now = tick()
+local sz = mover.AbsoluteSize.X
+local dt = now - lastT
+if dt > 0 then rate = rate * 0.5 + ((sz - last) / dt) * 0.5 end
+last, lastT = sz, now
+local tsz = target.AbsoluteSize.X
+local diff = tsz - sz
+local ttc = (diff * rate > 0) and (math.abs(diff) / math.max(math.abs(rate), 1)) or math.huge
+if math.abs(diff) <= math.max(1.5, tsz * 0.02) or ttc <= CFG.FoldLead + dt * 0.5 then
+return true
+end
+end
+return false, "timeout"
+end
+local function foldTap(label)
+local btn = label:IsA("GuiButton") and label or label:FindFirstAncestorWhichIsA("GuiButton")
+if S.foldFire and getconnections and btn then
+local n = 0
+for _, ev in ipairs({"Activated", "MouseButton1Click"}) do
+local ok, list = pcall(function() return getconnections(btn[ev]) end)
+if ok and type(list) == "table" and #list > 0 then
+for _, c in ipairs(list) do
+pcall(function() c:Fire() end)
+n += 1
+end
+break
+end
+end
+if n > 0 then return "fire" end
+end
+local o = btn or label
+local sg = o:FindFirstAncestorOfClass("ScreenGui")
+local off = (sg and sg.IgnoreGuiInset) and 0 or GuiService:GetGuiInset().Y
+local c = centerOf(o)
+inputDown(c.X, c.Y + off, 31)
+RunService.RenderStepped:Wait()
+inputUp(c.X, c.Y + off, 31)
+return "tap"
+end
+local function waitResult(n, btn)
+local t0 = tick()
+while S.fold > 0 and tick() - t0 < 1.5 do
+task.wait(0.05)
+local r = findText("^%d+%%%s*%a+")
+if r then return r.Text end
+if foldStep() ~= n or not (btn.Parent and shown(btn)) then return "" end
+end
+return nil
+end
+local function findStart()
+local found = nil
+eachText(function(d, t)
+local u = t:upper()
+if u:find("^%s*START") and not u:find("^%s*STARTING") then
+found = d
+return true
+end
+end)
+return found
+end
+local function foldLoop()
+if foldRunning then return end
+foldRunning = true
+local handled, handledAt = nil, 0
+while S.fold > 0 do
+local active = foldUiVisible()
+if not active then handled = nil end
+local n = active and foldStep() or nil
+local fb = active and findText("^%s*FOLD!?%s*$") or nil
+local hb = (active and not fb) and findText("^%s*HIT!?%s*$") or nil
+local btn = fb or hb
+if btn then
+local key = tostring(n or 0) .. (fb and "F" or "H")
+if handled ~= key or tick() - handledAt > 3.0 then
+local ok, why
+if fb then ok, why = doTiming(btn) else ok, why = doRing(btn) end
+if ok then
+foldTap(btn)
+handled, handledAt = key, tick()
+local res = waitResult(n, btn)
+if res == nil then
+S.foldFire = not S.foldFire
+handled = nil
+setStatus("Gấp: bấm chưa ăn, đổi sang " .. (S.foldFire and "gọi sự kiện nút" or "chạm giả"))
+elseif res ~= "" then
+setStatus(("Gấp bước %s: %s"):format(tostring(n or "?"), res))
+end
+else
+setStatus(("Gấp: không nhận ra %s (%s). Bấm Dump khi đang ở màn này"):format(
+fb and "thanh xanh" or "hai vòng", tostring(why)))
+task.wait(0.4)
+end
+end
+elseif active and textHas("YOU GOT IT") then
+local eq = CFG.FoldAutoEquip and findText("^%s*EQUIP%s*$")
+if eq then
+foldTap(eq)
+task.wait(0.6)
+end
+local cont = findText("^%s*CONTINUE%s*$")
+if cont then
+foldTap(cont)
+setStatus("Gấp: xong, bấm CONTINUE")
+task.wait(1)
+end
+elseif S.fold >= 2 and active and textHas("CHOOSE YOUR PAPER") then
+local st = findStart()
+if st then
+foldTap(st)
+setStatus("Gấp: bấm START")
+task.wait(1.5)
+end
+end
+task.wait(active and 0.05 or 0.3)
+end
+foldRunning = false
+end
+local endBusy, endDone, endStart = false, false, 0
+local endInfo = "chưa chạy"
+local function resetEnd()
+endBusy, endDone, endStart = false, false, tick()
+end
+local function ensurePlane(pos, vel, now)
+if planeRoot and planeRoot.Parent then return true end
+planeRoot = nil
+if not detecting and vel.Magnitude > 40 and now - lastDetect > 0.8 then
+task.spawn(detectPlane, pos, vel)
+end
+return false
+end
+local function teleportPlane(target)
+local root = planeRoot
+if not (root and root.Parent) then return false end
+local ar = root.AssemblyRootPart or root
+ar.CFrame = ar.CFrame + (target - root.Position)
+return true
+end
+local function posOf(o)
+if o:IsA("BasePart") then return o.Position end
+if o:IsA("Model") then
+local ok, cf = pcall(function() return o:GetPivot() end)
+if ok then return cf.Position end
+end
+return nil
+end
+local function computeMapEnd(O, F)
+local up = Vector3.yAxis
+local R = F:Cross(up).Unit
+local best, bestT, bestName = nil, 300, nil
+for _, nm in ipairs(CFG.EndNames) do
+local o = workspace:FindFirstChild(nm, true)
+local p = o and posOf(o)
+if p then
+local t = (p - O):Dot(F)
+if t > bestT then best, bestT, bestName = p, t, nm end
+end
+end
+if best then
+return best + up * CFG.EndHeight, ("part '%s' cách %d studs"):format(bestName, math.floor(bestT))
+end
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+pcall(function() op.MaxParts = 4000 end)
+local SEG, W = 1500, 300
+local hist, any = {}, false
+for seg = 0, CFG.EndSegments - 1 do
+local cf = CFrame.fromMatrix(O + F * (seg * SEG + SEG / 2), R, up)
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(cf, Vector3.new(W * 2, 1600, SEG), op)
+end)
+if not ok then break end
+local cnt = 0
+for _, p in ipairs(parts) do
+local s = p.Size
+if p.Transparency < 0.9 and math.max(s.X, s.Y, s.Z) <= 1500 and not p:IsA("Terrain") then
+local rel = p.Position - O
+local t, l = rel:Dot(F), rel:Dot(R)
+if t >= 0 and math.abs(l) <= W then
+local b = math.floor(t / 40)
+local h = hist[b]
+if not h then
+h = {n = 0, l = 0, y = 0}
+hist[b] = h
+end
+h.n += 1
+h.l += l
+h.y += p.Position.Y
+cnt += 1
+end
+end
+end
+if cnt >= 5 then any = true end
+if cnt < 5 and seg > 0 then break end
+task.wait()
+end
+if not any then return nil, "không thấy vật thể nào phía trước" end
+local topB = nil
+for b, h in pairs(hist) do
+if h.n >= 3 and (not topB or b > topB) then topB = b end
+end
+if not topB then return nil, "không thấy vật thể nào phía trước" end
+local n, ls, ys = 0, 0, 0
+for b = topB - 3, topB do
+local h = hist[b]
+if h then
+n += h.n
+ls += h.l
+ys += h.y
+end
+end
+local tEnd = topB * 40 + 20
+local pos = O + F * (tEnd - CFG.EndMargin) + R * (ls / n)
+pos = Vector3.new(pos.X, ys / n + CFG.EndHeight, pos.Z)
+return pos, ("quét: vật thể xa nhất cách ~%d studs"):format(tEnd)
+end
+local function endTeleportTask(O, F)
+endBusy = true
+local hops = 0
+for _ = 1, CFG.EndMaxHops do
+if S.endMode == 0 then break end
+local pos, info = computeMapEnd(O, F)
+endInfo = info
+if not pos then
+setStatus("Cuối map: " .. info)
+break
+end
+if not (planeRoot and planeRoot.Parent) then break end
+local cur = (planeRoot.Position - O):Dot(F)
+local tgt = (pos - O):Dot(F)
+if tgt <= cur + 80 then
+setStatus(("Cuối map: máy bay đã ở cuối (%d studs)"):format(math.floor(cur)))
+break
+end
+if not teleportPlane(pos) then break end
+hops += 1
+S.endCount += 1
+setStatus(("Tốc biến cuối map lần %d: tới %d studs (%s)"):format(hops, math.floor(tgt), info))
+task.wait(CFG.EndWait)
+end
+endBusy, endDone = false, true
+end
+local function endStep(pos, vel, speed, now)
+if S.endMode == 0 or endBusy or endDone then return end
+if now - endStart < 1.2 or speed < 40 then return end
+if not ensurePlane(pos, vel, now) then return end
+local F = Vector3.new(vel.X, 0, vel.Z)
+if F.Magnitude < 10 then return end
+task.spawn(endTeleportTask, planeRoot.Position, F.Unit)
+end
+local brainOP = nil
+local touched, nTouched, credited, seenSet = {}, 0, {}, {}
+local snapRing, candCache = {}, {}
+local selfSet, selfModel, lastSelfT = {}, nil, 0
+local lastHitT, lastBrainT, lastSnapT = nil, 0, 0
+local function resetBrain()
+touched, nTouched, credited, seenSet = {}, 0, {}, {}
+snapRing, candCache = {}, {}
+selfSet, selfModel, lastSelfT = {}, nil, 0
+lastHitT, lastBrainT, lastSnapT = nil, 0, 0
+brainOP = OverlapParams.new()
+brainOP.FilterType = Enum.RaycastFilterType.Exclude
+brainOP.FilterDescendantsInstances = curExcl
+pcall(function() brainOP.MaxParts = 250 end)
+end
+local function candidateObstacle(p)
+local c = candCache[p]
+if c ~= nil then return c end
+c = true
+if p:IsA("Terrain") or p.Transparency >= 0.9 then
+c = false
+else
+local s = p.Size
+if math.max(s.X, s.Y, s.Z) > 400 then
+c = false
+elseif isCol(p) or inCharacter(p) then
+c = false
+end
+end
+candCache[p] = c
+return c
+end
+local function refreshSelf(now)
+if now - lastSelfT < 1 then return end
+lastSelfT = now
+selfSet, selfModel = {}, nil
+if not (planeRoot and planeRoot.Parent) then return end
+local ok, list = pcall(function() return planeRoot:GetConnectedParts(true) end)
+if ok and list then
+for _, q in ipairs(list) do selfSet[q] = true end
+end
+selfSet[planeRoot] = true
+local m = planeRoot:FindFirstAncestorOfClass("Model")
+if m and m ~= workspace and #m:GetChildren() <= 60 then selfModel = m end
+end
+local function inPlane(p)
+if selfSet[p] then return true end
+if selfModel and p:IsDescendantOf(selfModel) then return true end
+return false
+end
+local function brainBlame(p)
+credited[p] = true
+obsCache[p] = true
+local e = kbEntry(keyOf(p), true)
+e.h += 1
+brainDirty = true
+end
+brainHit = function(now)
+if S.brain ~= 1 then return end
+lastHitT = now
+local list = {}
+for p, t in pairs(touched) do
+if now - t.last <= 0.5 then list[#list + 1] = {p = p, last = t.last} end
+end
+table.sort(list, function(a, b) return a.last > b.last end)
+local blamed = 0
+for i = 1, math.min(#list, 3) do
+local p = list[i].p
+touched[p] = nil
+nTouched -= 1
+pcall(brainBlame, p)
+blamed += 1
+end
+if blamed == 0 then
+for i = #snapRing, 1, -1 do
+local s = snapRing[i]
+local age = now - s.t
+if age >= 0.03 and age <= 0.6 and s.a then
+pcall(brainBlame, s.a)
+break
+end
+end
+end
+end
+local function brainStep(now, pcf, pos, vel, speed)
+if now - lastBrainT < CFG.BrainEvery then return end
+lastBrainT = now
+if not brainOP then return end
+local havePlane = ensurePlane(pos, vel, now)
+if havePlane and (planeRoot.Position - pos).Magnitude > 30 then havePlane = false end
+if havePlane then
+refreshSelf(now)
+local sz = planeRoot.Size
+local w = math.clamp(math.max(sz.X, sz.Z) * 0.8, 2, 14)
+local h = math.clamp(sz.Y * 0.8, 1.5, 8)
+local len = math.clamp(speed * CFG.BrainEvery * 1.3, 12, 40)
+local cf = CFrame.fromMatrix(planeRoot.Position, pcf.RightVector, pcf.UpVector)
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(cf, Vector3.new(w, h, len), brainOP)
+end)
+if ok and parts then
+for _, p in ipairs(parts) do
+if candidateObstacle(p) and not inPlane(p) then
+local t = touched[p]
+if t then
+t.last = now
+elseif nTouched < 80 then
+touched[p] = {t0 = now, last = now}
+nTouched += 1
+end
+end
+end
+end
+end
+for p, t in pairs(touched) do
+if now - t.t0 >= 0.9 then
+touched[p] = nil
+nTouched -= 1
+local hitNear = lastHitT and lastHitT >= t.t0 - 1.5
+if not credited[p] and not hitNear and not p.CanCollide then
+credited[p] = true
+local e = kbEntry(keyOf(p), true)
+e.o += 1
+brainDirty = true
+end
+end
+end
+if now - lastSnapT >= 0.1 then
+lastSnapT = now
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(pcf * CFrame.new(0, 0, -34), Vector3.new(24, 14, 68), brainOP)
+end)
+if ok and parts then
+local b1, d1, b2, d2 = nil, math.huge, nil, math.huge
+for _, p in ipairs(parts) do
+if candidateObstacle(p) and not inPlane(p) then
+local fd = -pcf:PointToObjectSpace(p.Position).Z
+if fd > -6 then
+if fd < d1 then
+b2, d2 = b1, d1
+b1, d1 = p, fd
+elseif fd < d2 then
+b2, d2 = p, fd
+end
+end
+end
+end
+snapRing[#snapRing + 1] = {t = now, a = b1, b = b2}
+if #snapRing > 12 then table.remove(snapRing, 1) end
+for _, p in ipairs({b1, b2}) do
+if not seenSet[p] then
+seenSet[p] = true
+local e = kbEntry(keyOf(p), true)
+e.s += 1
+brainDirty = true
+end
+end
+end
+end
+end
+]==]
+-- MENU MAY BAY v5.5 - PHAN 5/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = getgenv().MMB .. [==[
+local flightHist, aheadHist, hitLog, curPcf = {}, {}, {}, nil
+local function aheadInfo(pcf)
+local op = OverlapParams.new()
+op.FilterType = Enum.RaycastFilterType.Exclude
+op.FilterDescendantsInstances = curExcl
+local ok, parts = pcall(function()
+return workspace:GetPartBoundsInBox(pcf * CFrame.new(0, 0, -60), Vector3.new(44, 26, 120), op)
+end)
+if not ok then return "?" end
+local best, bd = nil, math.huge
+for _, p in ipairs(parts) do
+local rel = pcf:PointToObjectSpace(p.Position)
+local fd = -rel.Z
+if fd > -6 and fd < bd and isObstacle(p) then best, bd = p, fd end
+end
+if not best then return "khong co vat can phia truoc" end
+local rel, sz = pcf:PointToObjectSpace(best.Position), best.Size
+local par = best.Parent and best.Parent.Name or "?"
+return ("%s/%s %.0fx%.0fx%.0f x=%.0f y=%.0f truoc=%.0f"):format(par, best.Name, sz.X, sz.Y, sz.Z, rel.X, rel.Y, -rel.Z)
+end
+onHit = function(now)
+local rep = {("HIT #%d (x phai+, y len+, truoc = khoang cach phia truoc may bay)"):format(#hitLog + 1)}
+rep[#rep + 1] = " -- vat can gan nhat phia truoc (moi 0.1s):"
+for _, h in ipairs(aheadHist) do rep[#rep + 1] = "  " .. h end
+rep[#rep + 1] = " -- trang thai bay (moi 0.05s: tgian, toc do, diem muon toi, che do, can lai, van toc ngang/doc, do nhay):"
+for _, h in ipairs(flightHist) do rep[#rep + 1] = "  " .. h end
+hitLog[#hitLog + 1] = rep
+if #hitLog > 5 then table.remove(hitLog, 1) end
+setStatus("Bị va! Đã ghi nhật ký, bấm Dump rồi gửi mình")
+end
+local function joyVisible()
+local b = joyObj()
+return b ~= nil and shown(b)
+end
+local function flying()
+if flightDone() then return false end
+return joyVisible() or inFlight()
+end
+local function fly()
+S.flying = true
+local cam = workspace.CurrentCamera
+resetFlightCaches()
+resetPlan()
+resetLearn()
+resetBlink()
+resetEnd()
+resetBrain()
+local trackRight = nil
+do
+local lv = cam.CFrame.LookVector
+local tf = Vector3.new(lv.X, 0, lv.Z)
+if tf.Magnitude > 0.2 then trackRight = tf.Unit:Cross(Vector3.yAxis).Unit end
+end
+if CFG.Probe and S.on and joyObj() then
+if not S.joyOK and not S.probeTried then
+if not probeInput() then
+S.probeTried = true
+setStatus("Núm joystick không nhúc nhích với mọi kiểu nhập. Cứ thử bay, nếu vẫn thẳng thì bấm Dump")
+task.wait(1)
+end
+end
+if S.on and (S.inv == nil or S.auth == nil) and flying() then probeAxes() end
+end
+local authX = (S.auth and S.auth.x) or 45
+local authY = (S.auth and S.auth.y) or 35
+flightHist, aheadHist = {}, {}
+local lastRecT, lastAheadT, flightT0 = 0, 0, tick()
+local lastPos, lastT, vel = nil, nil, Vector3.zero
+local lastPlanT, lastLearnT, lastStatT = 0, 0, 0
+local aimX, aimY, label = 0, 0, "thoáng"
+local sx, sy, noVelUntil = 0, 0, 0
+while S.on and flying() do
+RunService.RenderStepped:Wait()
+local now = tick()
+local cf = cam.CFrame
+local pos = cf.Position + cf.LookVector * CFG.PlaneAhead
+if lastPos and now > lastT and now >= noVelUntil then
+vel = vel:Lerp((pos - lastPos) / (now - lastT), 0.35)
+end
+lastPos, lastT = pos, now
+local speed = vel.Magnitude
+local fwd = cf.LookVector
+if speed > 40 and fwd:Dot(vel.Unit) < 0.94 then fwd = vel.Unit end
+local right = fwd:Cross(Vector3.yAxis)
+right = (right.Magnitude > 0.05) and right.Unit or cf.RightVector
+local up = right:Cross(fwd).Unit
+local pcf = CFrame.fromMatrix(pos, right, up)
+if now - lastPlanT >= CFG.PlanEvery then
+lastPlanT = now
+local ok, ax, ay, lb = pcall(planStep, pcf, pos, speed, now, authX, authY)
+if ok then aimX, aimY, label = ax, ay, lb end
+end
+if S.blink > 0 then
+local okb, blinked = pcall(blinkStep, pcf, pos, vel, now)
+if okb and blinked then noVelUntil = now + 0.3 end
+end
+if S.endMode > 0 then
+pcall(endStep, pos, vel, speed, now)
+end
+if S.brain == 1 then
+pcall(brainStep, now, pcf, pos, vel, speed)
+pcall(brainFlush, now, false)
+end
+local vl, vu = vel:Dot(right), vel:Dot(up)
+if math.abs(sx) > 0.8 then
+local est = math.min(math.abs(vl) / math.abs(sx), 140)
+if est > authX then authX = authX * 0.9 + est * 0.1 end
+end
+if math.abs(sy) > 0.8 then
+local est = math.min(math.abs(vu) / math.abs(sy), 120)
+if est > authY then authY = authY * 0.9 + est * 0.1 end
+end
+local ex = aimX - CFG.StickKD * vl
+local ey = aimY - CFG.StickKD * vu
+if label == "thoáng" and trackRight then
+ex = ex - fwd:Dot(trackRight) * 60
+end
+local tx = (math.abs(ex) < CFG.Dead) and 0 or math.clamp(ex / CFG.StickGain, -1, 1)
+local ty = (math.abs(ey) < CFG.Dead) and 0 or math.clamp(ey / CFG.StickGain, -1, 1)
+sx = sx + (tx - sx) * (1 - CFG.Damp)
+sy = sy + (ty - sy) * (1 - CFG.Damp)
+local inv = S.inv or {x = 1, y = 1}
+local dx, dy = sx * inv.x, sy * inv.y
+if math.abs(dx) < 0.02 and math.abs(dy) < 0.02 then dx, dy = 0.0001, 0 end
+stickSet(dx, dy)
+curPcf = pcf
+if now - lastRecT >= 0.05 then
+lastRecT = now
+flightHist[#flightHist + 1] = ("%.2f spd=%.0f aim=%.0f,%.0f %s st=%.2f,%.2f v=%.0f,%.0f auth=%.0f,%.0f"):format(
+now - flightT0, speed, aimX, aimY, label, sx, sy, vl, vu, authX, authY)
+if #flightHist > 40 then table.remove(flightHist, 1) end
+end
+if now - lastAheadT >= 0.1 then
+lastAheadT = now
+local okA, info = pcall(aheadInfo, pcf)
+aheadHist[#aheadHist + 1] = ("%.2f %s"):format(now - flightT0, okA and info or "?")
+if #aheadHist > 12 then table.remove(aheadHist, 1) end
+end
+if now - lastLearnT >= 0.1 then
+lastLearnT = now
+if CFG.Learn then
+pcall(trackStep, now, pos)
+pcall(scanEvents, now)
+end
+end
+if now - lastStatT >= 0.3 then
+lastStatT = now
+local extra = ""
+if S.blink > 0 then
+extra = planeRoot and (" | tốc biến: " .. S.blinks) or " | tốc biến: đang tìm máy bay"
+end
+if S.brain == 1 then extra = extra .. " | AI: " .. kbCount() .. " loại" end
+setStatus(("Đang bay: %s (%d studs/s)%s"):format(label, math.floor(speed + 0.5), extra))
+end
+end
+stickSet(0, 0)
+S.flying = false
+pcall(brainFlush, tick(), true)
+end
+local function mainLoop()
+S.busy = true
+while S.on do
+if flying() then
+local ok, err = pcall(fly)
+if not ok then
+S.flying = false
+pcall(function() stickSet(0, 0) end)
+setStatus("Lỗi khi bay: " .. tostring(err):sub(1, 60))
+task.wait(1)
+end
+elseif foldUiVisible() then
+setStatus("Đang ở màn gấp máy bay...")
+task.wait(0.3)
+elseif flightDone() then
+setStatus("Xong chuyến bay, chờ lượt mới.")
+task.wait(0.5)
+elseif inZone() then
+setStatus("Ở Launch Zone: giữ màn hình nạp lực...")
+local ok = charge()
+if ok then
+local t0 = tick()
+repeat task.wait(0.1) until (not S.on) or flying() or tick() - t0 > 6
+else
+task.wait(0.3)
+end
+else
+local t0 = tick()
+while S.on and not flying() and not inZone() and not flightDone() and tick() - t0 < 4 do
+task.wait(0.2)
+end
+if S.on and not flying() and not inZone() and not flightDone() then goToLaunch() end
+end
+task.wait(0.05)
+end
+pcall(function() stickSet(0, 0) end)
+S.busy = false
+end
+local function dump()
+if S.dumping then return end
+S.dumping = true
+for i = 5, 1, -1 do
+setStatus("Dump sau " .. i .. " giây - làm đúng việc đang lỗi!")
+task.wait(1)
+end
+local L = {}
+local function add(s) L[#L + 1] = s end
+add("== MENU MAY BAY dump, ban " .. CFG.Version .. " ==")
+add(("mode=%s joyMode=%s joyFlip=%s joyOK=%s on=%s flying=%s"):format(
+S.mode, S.joyMode, tostring(S.joyFlip), tostring(S.joyOK), tostring(S.on), tostring(S.flying)))
+add("inv=" .. (S.inv and (S.inv.x .. "," .. S.inv.y) or "nil"))
+add(("executor: SendTouchEvent=%s SendMouseButtonEvent=%s getconnections=%s firesignal=%s setclipboard=%s"):format(
+tostring(pcall(function() return VIM.SendTouchEvent end)),
+tostring(pcall(function() return VIM.SendMouseButtonEvent end)),
+tostring(getconnections ~= nil), tostring(firesignal ~= nil), tostring(setclipboard ~= nil)))
+local ng, nb = 0, 0
+for _ in pairs(S.good) do ng += 1 end
+for _ in pairs(S.bad) do nb += 1 end
+add(("da hoc: %d loai do nhat, %d loai gay hai"):format(ng, nb))
+local nc = 0
+for k in pairs(S.candy) do nc += 1 end
+add(("toc bien: che do=%d, loai keo da hoc=%d, so lan=%d, planeRoot=%s"):format(
+S.blink, nc, S.blinks, planeRoot and planeRoot:GetFullName() or "chua tim thay"))
+add(("zone=%s inZone=%s flightDone=%s inFlight=%s"):format(
+tostring(zonePart() and zonePart():GetFullName()), tostring(inZone()), tostring(flightDone()), tostring(inFlight())))
+add("-- CHU DANG HIEN --")
+local n = 0
+eachText(function(d, t)
+n += 1
+if n <= 60 then
+add(("%s | %s"):format((d:GetFullName():gsub("^Players%.[^%.]+%.PlayerGui%.", "")), t:sub(1, 60)))
+end
+end)
+local jb = joyObj()
+add("-- JOYSTICK: " .. (jb and jb:GetFullName() or "KHONG THAY"))
+if jb then
+local root = (jb.Parent and jb.Parent:IsA("GuiObject")) and jb.Parent or jb
+local sg = jb:FindFirstAncestorOfClass("ScreenGui")
+add(("IgnoreGuiInset=%s inset=%.0f"):format(tostring(sg and sg.IgnoreGuiInset), GuiService:GetGuiInset().Y))
+local c, R = joyInfo()
+if c then add(("tam=%.0f,%.0f ban kinh=%.0f"):format(c.X, c.Y, R)) end
+add(("%s %s pos=%.0f,%.0f size=%.0f,%.0f"):format(
+root.ClassName, root.Name, root.AbsolutePosition.X, root.AbsolutePosition.Y,
+root.AbsoluteSize.X, root.AbsoluteSize.Y))
+for _, d in ipairs(root:GetDescendants()) do
+if d:IsA("GuiObject") then
+add(("  %s %s pos=%.0f,%.0f size=%.0f,%.0f vis=%s"):format(
+d.ClassName, d.Name, d.AbsolutePosition.X, d.AbsolutePosition.Y,
+d.AbsoluteSize.X, d.AbsoluteSize.Y, tostring(d.Visible)))
+end
+end
+end
+local cam = workspace.CurrentCamera
+local pos = cam.CFrame.Position + cam.CFrame.LookVector * CFG.PlaneAhead
+add(("-- VAT THE QUANH MAY BAY (pos=%.0f,%.0f,%.0f) --"):format(pos.X, pos.Y, pos.Z))
+local okp, parts = pcall(function() return workspace:GetPartBoundsInRadius(pos, 110) end)
+if okp then
+table.sort(parts, function(a, b) return (a.Position - pos).Magnitude < (b.Position - pos).Magnitude end)
+for i = 1, math.min(#parts, 90) do
+local p = parts[i]
+local s = p.Size
+local touch = p:FindFirstChild("TouchInterest") and "touch" or "-"
+local par = p.Parent and p.Parent.Name or "?"
+local gp = (p.Parent and p.Parent.Parent) and p.Parent.Parent.Name or "?"
+local okc, col = pcall(isCollectible, p)
+add(("%.0fm %s/%s/%s %s size=%.0fx%.0fx%.0f collide=%s transp=%.1f %s %s"):format(
+(p.Position - pos).Magnitude, gp, par, p.Name, p.ClassName, s.X, s.Y, s.Z,
+tostring(p.CanCollide), p.Transparency, touch, (okc and col) and "DO-NHAT" or ""))
+end
+end
+add(("blockcast=%s auth=%s"):format(tostring(blockOK), S.auth and (S.auth.x .. "," .. S.auth.y) or "nil"))
+add(("cuoi map: che do=%d so lan doi=%d ket qua=%s"):format(S.endMode, S.endCount, endInfo))
+add(("AI doc vat: brain=%d, so loai da hoc=%d (h=gay va, o=di xuyen an toan, c=nhat duoc, s=so vat da thay)"):format(
+S.brain, kbCount()))
+do
+local arr = {}
+for k, e in pairs(S.kb) do arr[#arr + 1] = {k = k, e = e} end
+table.sort(arr, function(a, b)
+return (a.e.h * 1000 + a.e.c * 100 + a.e.o) > (b.e.h * 1000 + b.e.c * 100 + b.e.o)
+end)
+for i = 1, math.min(#arr, 40) do
+local e = arr[i].e
+local v = (e.h > 0 and "NGUY HIEM") or (e.c > 0 and "NHAT") or (e.o >= CFG.BrainSafe and "VO HAI") or "chua ro"
+add(("  %s  h=%.0f o=%.0f c=%.0f s=%.0f -> %s"):format(arr[i].k, e.h, e.o, e.c, e.s, v))
+end
+end
+add("-- NHAT KY VA CHAM (" .. #hitLog .. " lan gan nhat) --")
+for _, rep in ipairs(hitLog) do
+for _, l in ipairs(rep) do add(l) end
+end
+add("-- GUI GAP MAY BAY --")
+local fr = foldRoot()
+if not fr then
+add("(khong thay GUI gap may bay; mo man gap roi dump lai)")
+else
+add(("ScreenGui=%s step=%s fold=%d foldFire=%s FoldLead=%.2f"):format(
+fr.Name, tostring((foldStep())), S.fold, tostring(S.foldFire), CFG.FoldLead))
+local cnt = 0
+for _, d in ipairs(fr:GetDescendants()) do
+if d:IsA("GuiObject") and shown(d) then
+cnt += 1
+if cnt > 140 then break end
+local depth, a = 0, d.Parent
+while a and a ~= fr do
+depth += 1
+a = a.Parent
+end
+local bg = ""
+if d.BackgroundTransparency < 1 then
+local c = d.BackgroundColor3
+bg = (" bg=%.0f,%.0f,%.0f"):format(c.R * 255, c.G * 255, c.B * 255)
+end
+local tx = ""
+if d:IsA("TextLabel") or d:IsA("TextButton") then tx = ' text="' .. d.Text:sub(1, 24) .. '"' end
+local gs = ""
+local gr = d:FindFirstChildOfClass("UIGradient")
+if gr then
+local parts = {}
+for _, kp in ipairs(gr.Color.Keypoints) do
+parts[#parts + 1] = ("%.2f=%.0f,%.0f,%.0f"):format(
+]==]
+-- MENU MAY BAY v5.5 - PHAN 6/6: chay lan luot phan 1 -> 6 (cung 1 tran, khong thoat game giua chung)
+getgenv().MMB = getgenv().MMB .. [==[
+kp.Time, kp.Value.R * 255, kp.Value.G * 255, kp.Value.B * 255)
+end
+gs = " grad[rot=" .. gr.Rotation .. "]{" .. table.concat(parts, " ") .. "}"
+end
+add(("%s%s %s pos=%.0f,%.0f size=%.0f,%.0f%s%s%s"):format(
+string.rep("  ", math.min(depth, 6)), d.ClassName, d.Name,
+d.AbsolutePosition.X, d.AbsolutePosition.Y, d.AbsoluteSize.X, d.AbsoluteSize.Y, bg, tx, gs))
+end
+end
+end
+local out = table.concat(L, "\n")
+local copied = false
+if setclipboard then copied = pcall(setclipboard, out) end
+if writefile then pcall(writefile, "MenuMayBay_dump.txt", out) end
+print(out)
+setStatus(copied and "Dump xong: đã copy vào clipboard, dán gửi mình nhé"
+or "Dump xong: xem file MenuMayBay_dump.txt hoặc console")
+S.dumping = false
+end
+local function buildGui()
+local sg = Instance.new("ScreenGui")
+sg.Name = "MenuMayBayGui"
+sg.ResetOnSpawn = false
+sg.DisplayOrder = 999
+pcall(function() sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling end)
+local ok = false
+if gethui then ok = pcall(function() sg.Parent = gethui() end) end
+if not ok or not sg.Parent then ok = pcall(function() sg.Parent = CoreGui end) end
+if not ok or not sg.Parent then sg.Parent = pg end
+gui = sg
+local frame = Instance.new("Frame")
+frame.Name = "Main"
+frame.Size = UDim2.new(0, 176, 0, 0)
+frame.AutomaticSize = Enum.AutomaticSize.Y
+frame.Position = UDim2.new(0, 12, 0, 56)
+frame.BackgroundColor3 = Color3.fromRGB(24, 25, 34)
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Parent = sg
+local fc = Instance.new("UICorner")
+fc.CornerRadius = UDim.new(0, 8)
+fc.Parent = frame
+local fl = Instance.new("UIListLayout")
+fl.SortOrder = Enum.SortOrder.LayoutOrder
+fl.Parent = frame
+local title = Instance.new("Frame")
+title.Size = UDim2.new(1, 0, 0, 26)
+title.BackgroundColor3 = Color3.fromRGB(34, 36, 50)
+title.BorderSizePixel = 0
+title.LayoutOrder = 1
+title.Parent = frame
+local tc = Instance.new("UICorner")
+tc.CornerRadius = UDim.new(0, 8)
+tc.Parent = title
+local tl = Instance.new("TextLabel")
+tl.BackgroundTransparency = 1
+tl.Size = UDim2.new(1, -30, 1, 0)
+tl.Position = UDim2.new(0, 8, 0, 0)
+tl.TextXAlignment = Enum.TextXAlignment.Left
+tl.Font = Enum.Font.GothamBold
+tl.TextSize = 12
+tl.TextColor3 = Color3.fromRGB(235, 235, 245)
+tl.Text = "✈ MENU MÁY BAY"
+tl.Parent = title
+local minB = Instance.new("TextButton")
+minB.Size = UDim2.new(0, 26, 1, 0)
+minB.Position = UDim2.new(1, -26, 0, 0)
+minB.BackgroundTransparency = 1
+minB.Font = Enum.Font.GothamBold
+minB.TextSize = 14
+minB.TextColor3 = Color3.fromRGB(235, 235, 245)
+minB.Text = "-"
+minB.Parent = title
+local body = Instance.new("Frame")
+body.Size = UDim2.new(1, 0, 0, 0)
+body.AutomaticSize = Enum.AutomaticSize.Y
+body.BackgroundTransparency = 1
+body.LayoutOrder = 2
+body.Parent = frame
+local bl = Instance.new("UIListLayout")
+bl.Padding = UDim.new(0, 4)
+bl.SortOrder = Enum.SortOrder.LayoutOrder
+bl.Parent = body
+local bp = Instance.new("UIPadding")
+bp.PaddingTop, bp.PaddingBottom = UDim.new(0, 6), UDim.new(0, 6)
+bp.PaddingLeft, bp.PaddingRight = UDim.new(0, 6), UDim.new(0, 6)
+bp.Parent = body
+local order = 0
+local function mkBtn(text, cb)
+order += 1
+local b = Instance.new("TextButton")
+b.Size = UDim2.new(1, 0, 0, 24)
+b.BackgroundColor3 = Color3.fromRGB(44, 46, 64)
+b.BorderSizePixel = 0
+b.Font = Enum.Font.GothamMedium
+b.TextSize = 12
+b.TextColor3 = Color3.new(1, 1, 1)
+b.Text = text
+b.LayoutOrder = order
+b.Parent = body
+local c = Instance.new("UICorner")
+c.CornerRadius = UDim.new(0, 6)
+c.Parent = b
+b.Activated:Connect(cb)
+return b
+end
+local btnToggle, btnMode, btnJoy, btnBlink, btnFold, btnEnd, btnBrain
+local function setAuto(v)
+if v == S.on then return end
+S.on = v
+if v then
+btnToggle.Text = "■ TẮT TỰ ĐỘNG"
+btnToggle.BackgroundColor3 = Color3.fromRGB(190, 55, 60)
+setStatus("Đã bật. Chờ tới lượt...")
+task.spawn(function()
+while S.busy do task.wait(0.05) end
+if S.on then mainLoop() end
+end)
+else
+btnToggle.Text = "▶ BẬT TỰ ĐỘNG"
+btnToggle.BackgroundColor3 = Color3.fromRGB(44, 120, 70)
+pcall(function() stickSet(0, 0) end)
+setStatus("Đã tắt.")
+end
+end
+btnToggle = mkBtn("▶ BẬT TỰ ĐỘNG", function() setAuto(not S.on) end)
+btnToggle.BackgroundColor3 = Color3.fromRGB(44, 120, 70)
+mkBtn("Đo lại hướng lái", function()
+S.inv, S.joyOK, S.probeTried = nil, false, false
+saveCfg()
+setStatus("Chuyến bay tới sẽ đo lại joystick + hướng lái.")
+end)
+btnMode = mkBtn("", function()
+S.mode = (S.mode == "mouse") and "touch" or "mouse"
+saveCfg()
+if refreshMode then refreshMode() end
+end)
+btnJoy = mkBtn("", function()
+S.joyMode = (S.joyMode == "touch") and "mouse" or "touch"
+S.joyOK, S.probeTried = false, false
+saveCfg()
+if refreshMode then refreshMode() end
+end)
+btnBlink = mkBtn("", function()
+S.blink = (S.blink + 1) % 3
+candyCache = {}
+saveCfg()
+if refreshMode then refreshMode() end
+end)
+btnFold = mkBtn("", function()
+S.fold = (S.fold + 1) % 3
+saveCfg()
+if refreshMode then refreshMode() end
+if S.fold > 0 and not foldRunning then task.spawn(foldLoop) end
+end)
+btnEnd = mkBtn("", function()
+S.endMode = (S.endMode == 0) and 1 or 0
+if S.endMode > 0 then setStatus("Cuối map: bật. Tới chuyến bay sẽ tự tìm điểm cuối và dời tới đó.") end
+if refreshMode then refreshMode() end
+end)
+btnBrain = mkBtn("", function()
+S.brain = (S.brain == 1) and 0 or 1
+saveCfg()
+if S.brain == 1 then setStatus("AI đọc vật: bật. Càng bay nhiều càng biết rõ loại nào nguy hiểm / vô hại.") end
+if refreshMode then refreshMode() end
+end)
+mkBtn("Dump sau 5 giây", function() task.spawn(dump) end)
+mkBtn("Xóa đồ đã học", function()
+S.good, S.bad, S.candy, S.kb = {}, {}, {}, {}
+candyCache = {}
+saveCfg()
+setStatus("Đã xóa danh sách đồ đã học (kể cả kiến thức của AI).")
+end)
+mkBtn("Lưu vị trí phóng", function()
+local r = root()
+if r then
+S.launch = {r.Position.X, r.Position.Y, r.Position.Z}
+saveCfg()
+setStatus("Đã lưu vị trí phóng.")
+end
+end)
+order += 1
+local st = Instance.new("TextLabel")
+st.Size = UDim2.new(1, 0, 0, 14)
+st.AutomaticSize = Enum.AutomaticSize.Y
+st.BackgroundTransparency = 1
+st.TextWrapped = true
+st.TextXAlignment = Enum.TextXAlignment.Left
+st.TextYAlignment = Enum.TextYAlignment.Top
+st.Font = Enum.Font.Gotham
+st.TextSize = 11
+st.TextColor3 = Color3.fromRGB(170, 175, 195)
+st.Text = "Sẵn sàng."
+st.LayoutOrder = order
+st.Parent = body
+statusLabel = st
+refreshMode = function()
+btnMode.Text = "Giữ màn hình: " .. S.mode:upper()
+btnJoy.Text = "Joystick: " .. S.joyMode:upper() .. (S.joyFlip and " (lệch)" or "")
+local names = {[0] = "TẮT", [1] = "KẸO", [2] = "MỌI ĐỒ"}
+btnBlink.Text = "⚡ Tốc biến: " .. names[S.blink]
+btnBlink.BackgroundColor3 = (S.blink == 0) and Color3.fromRGB(44, 46, 64) or Color3.fromRGB(120, 80, 190)
+local fnames = {[0] = "TẮT", [1] = "BẤM", [2] = "BẤM+START"}
+btnFold.Text = "✂ Gấp máy bay: " .. fnames[S.fold]
+btnFold.BackgroundColor3 = (S.fold == 0) and Color3.fromRGB(44, 46, 64) or Color3.fromRGB(190, 110, 40)
+btnEnd.Text = "🏁 Cuối map: " .. (S.endMode == 0 and "TẮT" or "BẬT")
+btnEnd.BackgroundColor3 = (S.endMode == 0) and Color3.fromRGB(44, 46, 64) or Color3.fromRGB(30, 130, 150)
+btnBrain.Text = "🧠 AI đọc vật: " .. (S.brain == 1 and ("BẬT (" .. kbCount() .. " loại)") or "TẮT")
+btnBrain.BackgroundColor3 = (S.brain == 1) and Color3.fromRGB(60, 120, 200) or Color3.fromRGB(44, 46, 64)
+end
+refreshMode()
+minB.Activated:Connect(function()
+body.Visible = not body.Visible
+minB.Text = body.Visible and "-" or "+"
+end)
+local dragging, dragStart, startPos = false, nil, nil
+title.InputBegan:Connect(function(i)
+if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+dragging, dragStart, startPos = true, i.Position, frame.Position
+i.Changed:Connect(function()
+if i.UserInputState == Enum.UserInputState.End then dragging = false end
+end)
+end
+end)
+conns[#conns + 1] = UIS.InputChanged:Connect(function(i)
+if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement
+or i.UserInputType == Enum.UserInputType.Touch) then
+local d = i.Position - dragStart
+frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X,
+startPos.Y.Scale, startPos.Y.Offset + d.Y)
+end
+end)
+end
+buildGui()
+local function cleanup()
+S.on = false
+S.fold = 0
+pcall(function() stickSet(0, 0) end)
+for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+if gui then pcall(function() gui:Destroy() end) end
+end
+if getgenv then getgenv().__MENU_MAYBAY = cleanup end
+if S.fold > 0 then task.spawn(foldLoop) end
+setStatus("Sẵn sàng. Bấm BẬT TỰ ĐỘNG.")
+]==]
+local code = getgenv().MMB
+getgenv().MMB = nil
+if writefile then pcall(writefile, "MenuMayBay_v5_5_min.txt", code) end
+loadstring(code)()
