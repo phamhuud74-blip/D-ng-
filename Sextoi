@@ -1,0 +1,1552 @@
+-- AUTO SAO v4 - PHẦN 1/3
+-- Cách dùng: chạy phần 1, rồi phần 2, rồi phần 3 (theo đúng thứ tự). Phần 3 mới khởi động script.
+-- Đừng cắt nhỏ file này thêm: mỗi file phải chép đủ từ dòng đầu tới dòng "HẾT PHẦN".
+local E = (getgenv and getgenv()) or _G
+E.AutoSaoP1 = [==[
+local SELF_SRC = ...
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local Workspace        = game:GetService("Workspace")
+local CoreGui          = game:GetService("CoreGui")
+local HttpService      = game:GetService("HttpService")
+local TeleportService  = game:GetService("TeleportService")
+local GuiService       = game:GetService("GuiService")
+local UserInputService = game:GetService("UserInputService")
+
+local lp = Players.LocalPlayer
+while not lp do task.wait() lp = Players.LocalPlayer end
+
+----------------------------------------------------------------
+-- CẤU HÌNH
+----------------------------------------------------------------
+local CFG = {
+	StarKeywords   = { "star", "sao" },           -- tên vật chứa từ này = sao
+	IgnoreKeywords = { "boost", "pad", "speed" }, -- vật chứa từ này KHÔNG phải sao / vật cản
+
+	OnlyTrack      = true,   -- chỉ nhặt sao trên đường đua
+	AutoCalibSpeed = 28,     -- (khi chưa đặt đường) chạy nhanh hơn mức này thì tự đặt đường
+
+	Fly            = true,   -- bay đi nhặt
+	FlySpeed       = 120,    -- tốc độ bay tối đa (studs/giây). Bị kick/giật lại thì giảm xuống 80-90
+	FlySmooth      = 10,     -- độ mượt khi tăng/giảm tốc (càng to càng gắt/nhanh)
+
+	ZoneRadius     = 50,     -- sao cách nhau trong bán kính này = 1 cụm; nhặt hết cụm mới đi tiếp
+	SeekRange      = 500,    -- tìm cụm sao trong bán kính này
+	FireRange      = 70,     -- chạm CÙNG LÚC mọi sao trong bán kính này (cần firetouchinterest)
+	InstantTouch   = true,
+
+	AutoForward    = false,  -- (khi đi bộ) tự chạy tiến khi không có sao
+	PreferJump     = true,   -- (khi đi bộ) ưu tiên nhảy qua vật cản thấp
+	JumpHeight     = 5.5,
+	LookAhead      = 14,
+	SpeedLook      = 0.35,
+	SideProbe      = 10,
+
+	StuckTime      = 3,      -- không tiến lại gần sao quá lâu thì bỏ qua sao đó
+	IgnoreTime     = 10,
+	AutoRejoin     = true,   -- bị văng / mất kết nối thì tự vào lại game
+	Debug          = false,
+
+	-- TỰ MỞ TRỨNG
+	EggStars       = 8000,                       -- đủ chừng này sao thì mở trứng
+	StatName       = nil,                        -- (tuỳ chọn) tên CHÍNH XÁC giá trị số sao, vd "Stars"
+	StatKeywords   = { "star", "sao" },          -- tên giá trị chứa SỐ SAO của bạn (leaderstats / Data)
+	EggKeywords    = { "egg", "trứng" },         -- tên trứng phải chứa 1 từ này...
+	EggPrice       = { "8k", "8000", "8,000" },  -- ...và 1 từ này (để chọn đúng trứng 8K)
+	EggRemote      = nil,                        -- (tuỳ chọn) Remote mở trứng, vd "ReplicatedStorage.Remotes.OpenEgg"
+	EggRemoteArgs  = {},                         -- (tuỳ chọn) tham số gửi kèm Remote, vd { "Egg8K", 1 }
+	EggCooldown    = 8,                          -- giây nghỉ giữa 2 lần mở (tăng dần nếu thất bại)
+	EggFlySpeed    = 100,                        -- tốc độ bay tới trứng
+	EggReach       = 5,                          -- bay tới cách trứng chừng này studs rồi nhấn E
+	EggAfterWait   = 4,                          -- nghỉ sau khi mở (chờ hoạt ảnh nở trứng)
+	ReturnToTrack  = true,                       -- mở xong tự quay lại đường đua
+	LobbyPos       = nil,                        -- (tuỳ chọn) toạ độ sảnh, vd Vector3.new(0, 10, 0)
+	LobbyMode      = "auto",                     -- "auto" = dịch chuyển về sảnh; "reset" = tự chết để hồi sinh về sảnh
+	TimerText      = "20s",                      -- giờ mặc định trong ô hẹn giờ
+	MinTimer       = 5,                          -- hẹn giờ tối thiểu (giây)
+}
+
+local CALIB_FILE = "AutoSao_duong_dua.json"
+local RUN_FILE   = "AutoSao_dang_chay.txt"
+local EGG_FILE   = "AutoSao_trung.txt"
+local TIMER_FILE = "AutoSao_hengio.json"
+local LOBBY_FILE = "AutoSao_sanh.json"
+
+----------------------------------------------------------------
+-- CHỈ CHẠY 1 BẢN; GỠ BẢN CŨ NẾU CÓ
+----------------------------------------------------------------
+local env = (getgenv and getgenv()) or _G
+local resume = env.AutoSaoResume   -- true nếu script được chạy lại sau khi đổi server
+env.AutoSaoResume = nil
+if env.AutoSao and env.AutoSao.Stop then pcall(env.AutoSao.Stop) end
+
+local alive = true
+local conns = {}
+local function track(c) conns[#conns + 1] = c return c end
+
+----------------------------------------------------------------
+-- TỰ CHẠY LẠI SAU KHI ĐỔI SERVER
+----------------------------------------------------------------
+local qot = queue_on_teleport or queueonteleport or (syn and syn.queue_on_teleport)
+if qot and SELF_SRC then
+	pcall(qot, string.format(
+		"local E = getgenv and getgenv() or _G\nE.AutoSaoResume = true\nlocal S = %q\nloadstring(S)(S)",
+		SELF_SRC))
+end
+
+----------------------------------------------------------------
+-- TIỆN ÍCH
+----------------------------------------------------------------
+local function hasKeyword(name, list)
+	name = string.lower(name)
+	for _, k in ipairs(list) do
+		if string.find(name, k, 1, true) then return true end
+	end
+	return false
+end
+
+local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+local function unitOrNil(v)
+	if v.Magnitude < 1e-3 then return nil end
+	return v.Unit
+end
+local function c255(x) return math.floor(x * 255 + 0.5) end
+
+local function readFile(name)
+	if not (isfile and readfile) then return nil end
+	local ok, r = pcall(function()
+		if isfile(name) then return readfile(name) end
+	end)
+	if ok then return r end
+	return nil
+end
+
+local function writeFile(name, data)
+	if writefile then pcall(writefile, name, data) end
+end
+
+local function saveRun(v) writeFile(RUN_FILE, v and "1" or "0") end
+local function wasRunning() return readFile(RUN_FILE) == "1" end
+local function saveEgg(v) writeFile(EGG_FILE, v and "1" or "0") end
+local function wasEggOn() return readFile(EGG_FILE) == "1" end
+
+local function fmt(n)
+	local s = tostring(math.floor(n))
+	local r = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+	return (r:gsub("^,", ""))
+end
+
+local function fmtTime(s)
+	s = math.max(0, math.ceil(s))
+	if s >= 3600 then return string.format("%dg%02dp", s // 3600, (s % 3600) // 60) end
+	if s >= 60 then return string.format("%dp%02ds", s // 60, s % 60) end
+	return s .. "s"
+end
+
+-- "20" / "20s" = 20 giây, "5m" / "5p" = 5 phút, "1h" / "1g" = 1 giờ, "1m30s" cũng được
+local function parseDuration(txt)
+	txt = string.lower(txt or "")
+	local total, found = 0, false
+	for num, unit in string.gmatch(txt, "(%d+%.?%d*)%s*(%a*)") do
+		local n = tonumber(num)
+		if n then
+			found = true
+			local u = string.sub(unit, 1, 1)
+			if u == "m" or u == "p" then n = n * 60
+			elseif u == "h" or u == "g" then n = n * 3600 end
+			total += n
+		end
+	end
+	if not found then return nil end
+	return total
+end
+
+local function parseNum(v)
+	if type(v) == "number" then return v end
+	if type(v) ~= "string" then return nil end
+	local s = string.lower((string.gsub(v, "[,%s]", "")))
+	local num, suf = string.match(s, "^([%d%.]+)([kmb]?)$")
+	local n = tonumber(num)
+	if not n then return nil end
+	if suf == "k" then n = n * 1e3 elseif suf == "m" then n = n * 1e6 elseif suf == "b" then n = n * 1e9 end
+	return n
+end
+
+local function resolvePath(path)
+	local cur = game
+	for part in string.gmatch(path, "[^%.]+") do
+		if part ~= "game" then cur = cur and cur:FindFirstChild(part) end
+	end
+	return cur
+end
+
+----------------------------------------------------------------
+-- RAYCAST
+----------------------------------------------------------------
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.RespectCanCollide = true
+
+local baseFilter = {}
+local function refreshFilter()
+	local list = {}
+	for _, p in ipairs(Players:GetPlayers()) do
+		if p.Character then table.insert(list, p.Character) end
+	end
+	baseFilter = list
+	rayParams.FilterDescendantsInstances = list
+end
+
+----------------------------------------------------------------
+-- DANH SÁCH SAO
+----------------------------------------------------------------
+local stars      = {} -- [BasePart] = true
+local ignored    = {} -- [BasePart] = thời điểm hết hạn bỏ qua
+local validCache = {} -- [BasePart] = {ok=bool, t=time}
+local starCount  = 0
+
+local function toPart(inst)
+	if inst:IsA("BasePart") then return inst end
+	if inst:IsA("Model") then
+		return inst.PrimaryPart or inst:FindFirstChildWhichIsA("BasePart", true)
+	end
+end
+
+-- Nhân vật người chơi / NPC (model có Humanoid) KHÔNG PHẢI sao, dù tên có chứa "star", "sao"
+local function isCharacterLike(inst)
+	local cur = inst
+	while cur and cur ~= Workspace do
+		if cur:IsA("Model") then
+			if Players:GetPlayerFromCharacter(cur) then return true end
+			if cur:FindFirstChildOfClass("Humanoid") then return true end
+		end
+		cur = cur.Parent
+	end
+	return false
+end
+
+local function isPlayerName(name)
+	for _, p in ipairs(Players:GetPlayers()) do
+		if name == p.Name or name == p.DisplayName then return true end
+	end
+	return false
+end
+
+local banned = setmetatable({}, { __mode = "k" })
+
+local function dropStar(part)
+	if stars[part] then
+		stars[part] = nil
+		validCache[part] = nil
+		ignored[part] = nil
+		starCount -= 1
+	end
+	banned[part] = true
+end
+
+local function considerStar(inst)
+	if not alive then return end
+	if not inst.Parent or not inst:IsDescendantOf(Workspace) then return end
+	if not (inst:IsA("BasePart") or inst:IsA("Model")) then return end
+	if not hasKeyword(inst.Name, CFG.StarKeywords) then return end
+	if hasKeyword(inst.Name, CFG.IgnoreKeywords) then return end
+	if hasKeyword(inst.Name, CFG.EggKeywords) then return end -- trứng không phải sao
+
+	if isCharacterLike(inst) or isPlayerName(inst.Name) then return end
+
+	local part = toPart(inst)
+	if not part or stars[part] or banned[part] then return end
+	if isCharacterLike(part) then return end
+
+	stars[part] = true
+	starCount += 1
+	part.AncestryChanged:Connect(function(_, parent)
+		if not parent and stars[part] then
+			stars[part] = nil
+			validCache[part] = nil
+			ignored[part] = nil
+			starCount -= 1
+		end
+	end)
+end
+
+task.spawn(function()
+	local n = 0
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if not alive then return end
+		considerStar(d)
+		n += 1
+		if n % 1500 == 0 then task.wait() end
+	end
+end)
+
+track(Workspace.DescendantAdded:Connect(function(d)
+	task.delay(0.1, considerStar, d) -- chờ model dựng xong
+end))
+
+----------------------------------------------------------------
+-- ĐƯỜNG ĐUA (để bỏ qua sao ở sảnh)
+----------------------------------------------------------------
+local calib = nil
+local floorBelow -- khai báo trước, định nghĩa ở dưới
+
+local function loadCalib()
+	local raw = readFile(CALIB_FILE)
+	if not raw then return end
+	local ok, t = pcall(function() return HttpService:JSONDecode(raw) end)
+	if ok and type(t) == "table" and t.placeId == game.PlaceId then
+		if not t.sigs and t.name then t = { placeId = t.placeId, sigs = { t } } end -- file đường cũ
+		if t.sigs then calib = t end
+	end
+end
+
+local function saveCalib()
+	if calib then
+		pcall(function() writeFile(CALIB_FILE, HttpService:JSONEncode(calib)) end)
+	end
+end
+
+loadCalib()
+
+local function calibrateHere()
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return false end
+	refreshFilter()
+
+	local sigs, seen = {}, {}
+	local function addSig(f)
+		if not (f and f:IsA("BasePart")) then return end
+		local parent = f.Parent and f.Parent:GetFullName() or ""
+		local key = parent .. "|" .. f.Name .. "|" .. f.Material.Name
+			.. "|" .. c255(f.Color.R) .. "," .. c255(f.Color.G) .. "," .. c255(f.Color.B)
+		if seen[key] then return end
+		seen[key] = true
+		sigs[#sigs + 1] = {
+			name     = f.Name,
+			parent   = parent,
+			material = f.Material.Name,
+			r = c255(f.Color.R), g = c255(f.Color.G), b = c255(f.Color.B),
+		}
+	end
+
+	-- 1) sàn dưới chân
+	addSig(floorBelow(hrp.Position, 12))
+
+	-- 2) sàn dưới những ngôi sao gần nhất (chắc chắn là sàn có sao)
+	local near = {}
+	for part in pairs(stars) do
+		if part.Parent then
+			local d = (part.Position - hrp.Position).Magnitude
+			if d <= 200 then near[#near + 1] = { part, d } end
+		end
+	end
+	table.sort(near, function(a, b) return a[2] < b[2] end)
+	for i = 1, math.min(#near, 10) do
+		addSig(floorBelow(near[i][1].Position, 120))
+	end
+
+	if #sigs == 0 then return false end
+	calib = { placeId = game.PlaceId, sigs = sigs }
+	validCache = {}
+	saveCalib()
+	return true
+end
+
+local function matchesTrack(f)
+	if not (calib and calib.sigs and f) then return false end
+	local parent = f.Parent and f.Parent:GetFullName() or ""
+	for _, s in ipairs(calib.sigs) do
+		if parent ~= "" and parent ~= "Workspace" and parent == s.parent then return true end
+		if f.Name == s.name and f.Material.Name == s.material
+			and c255(f.Color.R) == s.r and c255(f.Color.G) == s.g
+			and c255(f.Color.B) == s.b then
+			return true
+		end
+	end
+	return false
+end
+
+-- tìm sàn ngay dưới 1 điểm (bỏ qua chính các ngôi sao)
+function floorBelow(pos, len)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.RespectCanCollide = true
+	local ex = {}
+	for _, v in ipairs(baseFilter) do ex[#ex + 1] = v end
+	for _ = 1, 4 do
+		params.FilterDescendantsInstances = ex
+		local r = Workspace:Raycast(pos, Vector3.new(0, -(len or 120), 0), params)
+		if not r then return nil end
+		local inst = r.Instance
+		if stars[inst] or hasKeyword(inst.Name, CFG.IgnoreKeywords)
+			or hasKeyword(inst.Name, CFG.StarKeywords)
+			or (inst.Parent and hasKeyword(inst.Parent.Name, CFG.StarKeywords)) then
+			ex[#ex + 1] = r.Instance
+		else
+			return r.Instance
+		end
+	end
+	return nil
+end
+
+local function starOnTrack(part)
+	if not CFG.OnlyTrack then return true end
+	local now = os.clock()
+	local c = validCache[part]
+	if c and now - c.t < 3 then return c.ok end
+	local ok = matchesTrack(floorBelow(part.Position))
+	validCache[part] = { ok = ok, t = now }
+	return ok
+end
+
+----------------------------------------------------------------
+-- NÉ VẬT CẢN (khi đi bộ)
+----------------------------------------------------------------
+local function cast(origin, vec)
+	local r = Workspace:Raycast(origin, vec, rayParams)
+	if r and r.Instance and not stars[r.Instance]
+		and not hasKeyword(r.Instance.Name, CFG.IgnoreKeywords) then
+		return r
+	end
+end
+
+local function obstacleAhead(origin, dir, len)
+	local r = cast(origin - Vector3.new(0, 1, 0), dir * len)
+	if r and math.abs(r.Normal.Y) < 0.5 then return r end
+end
+
+local function hasGround(pos)
+	return Workspace:Raycast(pos, Vector3.new(0, -14, 0), rayParams) ~= nil
+end
+
+local function sideClearance(origin, dir, side)
+	local probeDir = (dir + side * 0.8).Unit
+	local len = CFG.SideProbe
+	local r = cast(origin - Vector3.new(0, 1, 0), probeDir * len)
+	local clear = r and r.Distance or len
+	if not hasGround(origin + side * 5 + dir * 3) then return 0 end
+	local wall = cast(origin - Vector3.new(0, 1, 0), side * 5)
+	if wall and math.abs(wall.Normal.Y) < 0.5 then return 0 end
+	return clear
+end
+
+----------------------------------------------------------------
+-- BAY (mượt, tăng/giảm tốc dần)
+----------------------------------------------------------------
+local fly = {}
+
+local function stopFly()
+	fly.vel = nil
+	if fly.lv then fly.lv.Enabled = false end
+end
+
+local function setFly(hrp, vel, dt)
+	if not (fly.lv and fly.lv.Parent) or fly.root ~= hrp then
+		if fly.lv then pcall(function() fly.lv:Destroy() end) end
+		if fly.att then pcall(function() fly.att:Destroy() end) end
+		local att = Instance.new("Attachment")
+		att.Name = "AutoSaoAtt"
+		att.Parent = hrp
+		local lv = Instance.new("LinearVelocity")
+		lv.Name = "AutoSaoLV"
+		lv.Attachment0 = att
+		lv.RelativeTo = Enum.ActuatorRelativeTo.World
+		lv.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+		lv.MaxForce = math.huge
+		lv.VectorVelocity = Vector3.zero
+		lv.Enabled = false
+		lv.Parent = hrp
+		fly.att, fly.lv, fly.root = att, lv, hrp
+		fly.vel = nil
+	end
+	fly.vel = fly.vel or hrp.AssemblyLinearVelocity
+	local a = 1 - math.exp(-(dt or 0.016) * CFG.FlySmooth)
+	fly.vel = fly.vel:Lerp(vel, a)
+	fly.lv.VectorVelocity = fly.vel
+	fly.lv.Enabled = true
+end
+
+]==]
+pcall(function()
+	game:GetService("StarterGui"):SetCore("SendNotification", {
+		Title = "AutoSao v4", Text = "Đã nạp phần 1/3. Giờ chạy phần 2.", Duration = 5,
+	})
+end)
+-- HẾT PHẦN 1/3
+-- AUTO SAO v4 - PHẦN 2/3
+-- Cách dùng: chạy phần 1, rồi phần 2, rồi phần 3 (theo đúng thứ tự). Phần 3 mới khởi động script.
+-- Đừng cắt nhỏ file này thêm: mỗi file phải chép đủ từ dòng đầu tới dòng "HẾT PHẦN".
+local E = (getgenv and getgenv()) or _G
+E.AutoSaoP2 = [==[
+----------------------------------------------------------------
+-- TRẠNG THÁI
+----------------------------------------------------------------
+local enabled     = (resume and wasRunning()) and true or false
+local target      = nil
+local zoneCenter  = nil
+local nearSince   = nil
+local progDist    = math.huge
+local progT       = 0
+local lastPick    = 0
+local lastFilter  = 0
+local lastCalib   = 0
+local lastHave    = 0
+local lastTouch   = 0
+local lastStepAt  = os.clock()
+local status      = ""
+local lastErr     = ""
+local lastErrAt   = -100
+local notice      = ""
+local noticeUntil = 0
+local firedAt     = setmetatable({}, { __mode = "k" })
+local lastTrackCF = nil   -- chỗ gần nhất trên đường đua (để quay lại sau khi mở trứng)
+
+-- trứng + hẹn giờ
+local eggAuto     = (resume and wasEggOn()) and true or false
+local eggBusy     = false   -- đang đi mở trứng -> tạm dừng nhặt sao
+local eggGoal     = nil     -- điểm đang bay tới (khi đi mở trứng)
+local eggHover    = false   -- đứng yên giữa không trung khi nhấn E
+local eggInfo     = ""
+local eggCache    = nil
+local eggCool     = 0
+local eggFails    = 0
+local eggCount    = 0
+local starsNow    = nil
+local timerOn     = false
+local timerEnd    = nil
+local timerSecs   = 20
+local timerText   = CFG.TimerText
+local lobbyCF     = nil     -- sảnh do người chơi lưu (nhớ cả sau khi đổi server)
+local lobbyAuto   = nil     -- điểm hồi sinh tự ghi nhận
+local ui          = {}
+
+local function notify(msg)
+	notice, noticeUntil = msg, os.clock() + 5
+end
+
+----------------------------------------------------------------
+-- LƯU / ĐỌC SẢNH + HẸN GIỜ
+----------------------------------------------------------------
+local function loadLobby()
+	local raw = readFile(LOBBY_FILE)
+	if not raw then return end
+	local ok, t = pcall(function() return HttpService:JSONDecode(raw) end)
+	if ok and type(t) == "table" and t.placeId == game.PlaceId and t.x then
+		lobbyCF = CFrame.new(t.x, t.y, t.z)
+	end
+end
+
+local function saveLobby()
+	if lobbyCF then
+		local p = lobbyCF.Position
+		pcall(function()
+			writeFile(LOBBY_FILE, HttpService:JSONEncode({ placeId = game.PlaceId, x = p.X, y = p.Y, z = p.Z }))
+		end)
+	end
+end
+
+local function saveTimer()
+	pcall(function()
+		writeFile(TIMER_FILE, HttpService:JSONEncode({ text = timerText, on = timerOn }))
+	end)
+end
+
+loadLobby()
+do
+	local raw = readFile(TIMER_FILE)
+	if raw then
+		local ok, t = pcall(function() return HttpService:JSONDecode(raw) end)
+		if ok and type(t) == "table" then
+			if type(t.text) == "string" and t.text ~= "" then timerText = t.text end
+			if resume and t.on == true then
+				local s = parseDuration(timerText)
+				if s then
+					timerSecs = math.max(s, CFG.MinTimer)
+					timerOn = true
+					timerEnd = os.clock() + timerSecs
+				end
+			end
+		end
+	end
+end
+
+-- ghi nhận điểm hồi sinh (thường là sảnh)
+local function captureSpawn(char)
+	task.spawn(function()
+		local r = char:WaitForChild("HumanoidRootPart", 10)
+		if not r then return end
+		task.wait(0.8)
+		if alive and r.Parent then lobbyAuto = r.CFrame end
+	end)
+end
+track(lp.CharacterAdded:Connect(captureSpawn))
+if resume and lp.Character then captureSpawn(lp.Character) end
+
+----------------------------------------------------------------
+-- NHẶT SAO THEO CỤM
+----------------------------------------------------------------
+local function available(part, now)
+	return part.Parent
+		and (not ignored[part] or ignored[part] < now)
+		and (not firedAt[part] or now - firedAt[part] > 1.5)
+end
+
+local function pickTarget(hrp)
+	local now = os.clock()
+	local pos = hrp.Position
+	local best, bestD = nil, math.huge
+
+	-- 1) còn sao trong cụm hiện tại -> nhặt hết cụm này trước
+	if zoneCenter then
+		for part in pairs(stars) do
+			if available(part, now)
+				and (part.Position - zoneCenter).Magnitude <= CFG.ZoneRadius then
+				local d = (part.Position - pos).Magnitude
+				if d < bestD and starOnTrack(part) then best, bestD = part, d end
+			end
+		end
+		if not best then zoneCenter = nil end
+	end
+
+	-- 2) hết cụm -> sang cụm gần nhất
+	if not best then
+		bestD = CFG.SeekRange
+		for part in pairs(stars) do
+			if available(part, now) then
+				local d = (part.Position - pos).Magnitude
+				if d < bestD and starOnTrack(part) then best, bestD = part, d end
+			end
+		end
+		if best then zoneCenter = best.Position end
+	end
+
+	if best and (isCharacterLike(best) or isPlayerName(best.Name)) then
+		dropStar(best)
+		best = nil
+		zoneCenter = nil
+	end
+
+	if best ~= target then
+		target = best
+		nearSince = nil
+		progDist = math.huge
+		progT = now
+		if best then lastTrackCF = CFrame.new(best.Position) end
+	end
+end
+
+local function collect(hrp, hum, walking)
+	local now = os.clock()
+
+	-- chạm luôn mọi sao nằm trong tầm (nhặt cả cụm cùng lúc)
+	if CFG.InstantTouch and firetouchinterest and now - lastTouch > 0.1 then
+		lastTouch = now
+		local pos = hrp.Position
+		for part in pairs(stars) do
+			if part.Parent and (part.Position - pos).Magnitude <= CFG.FireRange
+				and (not firedAt[part] or now - firedAt[part] > 1.5)
+				and starOnTrack(part) then
+				firedAt[part] = now
+				pcall(function()
+					firetouchinterest(hrp, part, 0)
+					firetouchinterest(hrp, part, 1)
+				end)
+			end
+		end
+	end
+
+	if not target or not target.Parent then return end
+	local dist = (target.Position - hrp.Position).Magnitude
+
+	if fireproximityprompt then
+		local pp = target:FindFirstChildWhichIsA("ProximityPrompt", true)
+			or (target.Parent and target.Parent:FindFirstChildWhichIsA("ProximityPrompt", true))
+		if pp and dist <= (pp.MaxActivationDistance or 10) then
+			pcall(fireproximityprompt, pp)
+		end
+	end
+
+	if walking and target.Position.Y - hrp.Position.Y > 3 and dist < 14 then
+		hum.Jump = true
+	end
+end
+
+-- đi bộ tới sao (khi tắt Fly)
+local function walk(hrp, hum, diff)
+	local dir = unitOrNil(flat(diff))
+	if not dir then return end
+	local origin = hrp.Position
+	local speed = flat(hrp.AssemblyLinearVelocity).Magnitude
+	local look = CFG.LookAhead + speed * CFG.SpeedLook
+	if obstacleAhead(origin, dir, look) then
+		local high = cast(origin + Vector3.new(0, CFG.JumpHeight, 0), dir * look)
+		if CFG.PreferJump and not high then
+			hum.Jump = true
+		else
+			local left  = Vector3.new(-dir.Z, 0, dir.X)
+			local right = Vector3.new(dir.Z, 0, -dir.X)
+			local l = sideClearance(origin, dir, left)
+			local r = sideClearance(origin, dir, right)
+			if l == 0 and r == 0 then
+				hum.Jump = true
+			else
+				local side = (l >= r) and left or right
+				dir = (dir + side).Unit
+			end
+		end
+	end
+	hum:Move(dir, false)
+end
+
+----------------------------------------------------------------
+-- TỰ MỞ TRỨNG: ĐỌC SỐ SAO
+----------------------------------------------------------------
+local statObj, lastStatTry = nil, 0
+
+local function findStat()
+	if statObj and statObj.Parent then return statObj end
+	statObj = nil
+	local now = os.clock()
+	if now - lastStatTry < 5 then return nil end
+	lastStatTry = now
+
+	local roots = {}
+	local ls = lp:FindFirstChild("leaderstats")
+	if ls then roots[#roots + 1] = ls end
+	roots[#roots + 1] = lp
+
+	local exact, partial
+	for _, root in ipairs(roots) do
+		for _, v in ipairs(root:GetDescendants()) do
+			if v:IsA("IntValue") or v:IsA("NumberValue") or v:IsA("StringValue") then
+				local nm = string.lower(v.Name)
+				if CFG.StatName and v.Name == CFG.StatName then
+					exact = v
+					break
+				end
+				if nm == "stars" or nm == "star" or nm == "sao" then
+					exact = exact or v
+				elseif hasKeyword(nm, CFG.StatKeywords) then
+					partial = partial or v
+				end
+			end
+		end
+		if exact then break end
+	end
+	statObj = exact or partial
+	return statObj
+end
+
+local function readStars()
+	local v = findStat()
+	if v then return parseNum(v.Value) end
+	for k, val in pairs(lp:GetAttributes()) do
+		if hasKeyword(k, CFG.StatKeywords) then
+			local n = parseNum(val)
+			if n then return n end
+		end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
+-- TỰ MỞ TRỨNG: VỀ SẢNH
+----------------------------------------------------------------
+local function spawnCF()
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if d:IsA("SpawnLocation") and d.Enabled then
+			return d.CFrame + Vector3.new(0, d.Size.Y / 2 + 3, 0)
+		end
+	end
+end
+
+-- dịch chuyển về sảnh; trả về HumanoidRootPart (có thể là của nhân vật mới nếu phải hồi sinh)
+local function goLobby()
+	local char = lp.Character
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not hrp then return nil end
+
+	local cf = nil
+	if CFG.LobbyMode ~= "reset" then
+		if CFG.LobbyPos then cf = CFrame.new(CFG.LobbyPos)
+		else cf = lobbyCF or lobbyAuto or spawnCF() end
+	end
+
+	if cf then
+		stopFly()
+		hrp.AssemblyLinearVelocity = Vector3.zero
+		char:PivotTo(cf + Vector3.new(0, 3, 0))
+		return hrp
+	end
+
+	-- chưa biết sảnh ở đâu -> tự chết để hồi sinh về điểm xuất phát
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum then return nil end
+	hum.Health = 0
+	local t0 = os.clock()
+	while alive and os.clock() - t0 < 15 do
+		task.wait(0.2)
+		local c = lp.Character
+		if c and c ~= char and c:FindFirstChild("HumanoidRootPart") and c:FindFirstChildOfClass("Humanoid") then
+			task.wait(1)
+			return c:FindFirstChild("HumanoidRootPart")
+		end
+	end
+	return nil
+end
+
+----------------------------------------------------------------
+-- TỰ MỞ TRỨNG: TÌM TRỨNG 8K
+----------------------------------------------------------------
+local function promptPos(pp)
+	local p = pp.Parent
+	if p and p:IsA("BasePart") then return p.Position, p end
+	if p and p:IsA("Attachment") then return p.WorldPosition, p.Parent end
+	if p and p:IsA("Model") then
+		local bp = toPart(p)
+		if bp then return bp.Position, bp end
+	end
+end
+
+local function findEgg()
+	local best, bestScore = nil, 0
+	local n = 0
+	for _, d in ipairs(Workspace:GetDescendants()) do
+		if not alive then return nil end
+		n += 1
+		if n % 3000 == 0 then task.wait() end
+
+		local cand, score = nil, 0
+		if d:IsA("ProximityPrompt") then
+			local t = (d.ObjectText or "") .. " " .. (d.ActionText or "") .. " " .. (d.Parent and d.Parent.Name or "")
+			if hasKeyword(t, CFG.EggKeywords) and hasKeyword(t, CFG.EggPrice) then
+				cand, score = d, 8
+			end
+		elseif (d:IsA("Model") or d:IsA("BasePart")) and hasKeyword(d.Name, CFG.EggKeywords) then
+			local price = hasKeyword(d.Name, CFG.EggPrice)
+			local a, lvl = d.Parent, 0
+			while not price and a and a ~= Workspace and lvl < 3 do
+				price = hasKeyword(a.Name, CFG.EggPrice)
+				a = a.Parent
+				lvl += 1
+			end
+			if not price then
+				for _, x in ipairs(d:GetDescendants()) do
+					if (x:IsA("TextLabel") or x:IsA("TextButton")) and hasKeyword(x.Text, CFG.EggPrice) then
+						price = true
+						break
+					end
+				end
+			end
+			if price then cand, score = d, 4 end
+		end
+
+		if cand and not isCharacterLike(cand) then
+			local pp, part
+			if cand:IsA("ProximityPrompt") then
+				pp = cand
+				local _, p = promptPos(pp)
+				part = p
+			else
+				pp = cand:FindFirstChildWhichIsA("ProximityPrompt", true)
+				if not pp and cand.Parent and cand.Parent:IsA("Model") then
+					pp = cand.Parent:FindFirstChildWhichIsA("ProximityPrompt", true)
+				end
+				part = toPart(cand)
+			end
+			if pp then score += 2 end
+			if cand:IsA("Model") then score += 1 end
+			if part and score > bestScore then
+				best, bestScore = { part = part, prompt = pp }, score
+			end
+		end
+	end
+	return best
+end
+
+-- nhấn E
+local function pressEgg(pp)
+	if not pp then return false end
+	pcall(function() pp.HoldDuration = 0 end)
+	pcall(function() pp.RequiresLineOfSight = false end)
+	pcall(function() pp.MaxActivationDistance = math.max(pp.MaxActivationDistance, 12) end)
+	if fireproximityprompt then
+		return (pcall(fireproximityprompt, pp))
+	end
+	return (pcall(function()
+		pp:InputHoldBegin()
+		task.wait(0.1)
+		pp:InputHoldEnd()
+	end))
+end
+
+local function callEggRemote()
+	if not CFG.EggRemote then return end
+	task.spawn(function()
+		pcall(function()
+			local r = resolvePath(CFG.EggRemote)
+			if not r then return end
+			if r:IsA("RemoteFunction") then r:InvokeServer(table.unpack(CFG.EggRemoteArgs))
+			elseif r:IsA("RemoteEvent") then r:FireServer(table.unpack(CFG.EggRemoteArgs)) end
+		end)
+	end)
+end
+
+----------------------------------------------------------------
+-- TỰ MỞ TRỨNG: CHUYẾN ĐI MỞ TRỨNG
+-- về sảnh -> tìm trứng -> bay tới -> nhấn E -> đợi nở -> quay lại đường đua
+----------------------------------------------------------------
+local function eggTrip()
+	eggBusy = true
+	eggGoal, eggHover = nil, false
+
+	local ok, err = pcall(function()
+		local char = lp.Character
+		local hrp = char and char:FindFirstChild("HumanoidRootPart")
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if not (hrp and hum) or hum.Health <= 0 then error("chưa có nhân vật", 0) end
+
+		local backCF = (enabled and lastTrackCF) or hrp.CFrame
+		local before = readStars()
+
+		-- 1) về sảnh
+		eggInfo = "về sảnh..."
+		hrp = goLobby()
+		if not hrp then error("không về được sảnh (thử nút LƯU SẢNH)", 0) end
+		task.wait(1)
+
+		-- 2) tìm trứng 8K
+		eggInfo = "tìm trứng 8K..."
+		local egg
+		local t0 = os.clock()
+		while alive do
+			if eggCache and eggCache.part and eggCache.part.Parent then
+				egg = eggCache
+			else
+				eggCache = findEgg()
+				egg = eggCache
+			end
+			if egg or os.clock() - t0 > 10 then break end
+			task.wait(1.5)
+		end
+		if not egg then error("không thấy trứng 8K (chỉnh EggKeywords/EggPrice)", 0) end
+		if not egg.prompt and not CFG.EggRemote then error("trứng không có nút E (ProximityPrompt)", 0) end
+
+		local function eggPos()
+			if egg.prompt and egg.prompt.Parent then
+				local p = promptPos(egg.prompt)
+				if p then return p end
+			end
+			return egg.part.Position
+		end
+
+		-- 3) bay tới trứng
+		eggInfo = "bay tới trứng..."
+		eggGoal = eggPos()
+		local tStart, lastD, lastProg = os.clock(), math.huge, os.clock()
+		local arrived = false
+		while alive do
+			task.wait(0.1)
+			local c = lp.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if not r then break end
+			eggGoal = eggPos()
+			local d = (r.Position - eggGoal).Magnitude
+			if d <= CFG.EggReach + 1.5 then arrived = true break end
+			if d < lastD - 1 then
+				lastD, lastProg = d, os.clock()
+			elseif os.clock() - lastProg > 3 then
+				break -- bị kẹt
+			end
+			if os.clock() - tStart > 40 then break end
+		end
+		if not arrived then
+			local c = lp.Character
+			if c then
+				c:PivotTo(CFrame.new(eggPos() + Vector3.new(0, 3, 0)))
+				task.wait(0.3)
+			end
+		end
+		eggGoal = nil
+		eggHover = true
+
+		-- 4) nhấn E
+		eggInfo = "nhấn E mở trứng..."
+		local expectDrop = before ~= nil and before >= CFG.EggStars
+		local opened = false
+		for _ = 1, (expectDrop and 4 or 1) do
+			pressEgg(egg.prompt)
+			callEggRemote()
+			local t1 = os.clock()
+			while alive and os.clock() - t1 < 3.5 do
+				task.wait(0.4)
+				local nowStars = readStars()
+				if expectDrop and nowStars and nowStars <= before - CFG.EggStars * 0.5 then
+					opened = true
+					break
+				end
+			end
+			if opened or not expectDrop then break end
+		end
+		if expectDrop and not opened then error("nhấn E nhưng sao không giảm (mở không được?)", 0) end
+
+]==]
+pcall(function()
+	game:GetService("StarterGui"):SetCore("SendNotification", {
+		Title = "AutoSao v4", Text = "Đã nạp phần 2/3. Giờ chạy phần 3.", Duration = 5,
+	})
+end)
+-- HẾT PHẦN 2/3
+-- AUTO SAO v4 - PHẦN 3/3
+-- Cách dùng: chạy phần 1, rồi phần 2, rồi phần 3 (theo đúng thứ tự). Phần 3 mới khởi động script.
+-- Đừng cắt nhỏ file này thêm: mỗi file phải chép đủ từ dòng đầu tới dòng "HẾT PHẦN".
+local E = (getgenv and getgenv()) or _G
+E.AutoSaoP3 = [==[
+		-- 5) đợi trứng nở rồi quay lại đường đua
+		eggInfo = "đợi trứng nở..."
+		task.wait(CFG.EggAfterWait)
+		eggHover = false
+		eggCount += 1
+
+		if CFG.ReturnToTrack and backCF then
+			eggInfo = "về đường đua..."
+			local c = lp.Character
+			local r = c and c:FindFirstChild("HumanoidRootPart")
+			if c and r then
+				r.AssemblyLinearVelocity = Vector3.zero
+				c:PivotTo(backCF + Vector3.new(0, 4, 0))
+			end
+			task.wait(0.5)
+		end
+	end)
+
+	-- dọn dẹp, cho nhặt sao tiếp
+	eggGoal, eggHover = nil, false
+	target, zoneCenter, nearSince = nil, nil, nil
+	progDist, progT = math.huge, os.clock()
+	stopFly()
+	eggBusy = false
+
+	local now = os.clock()
+	if ok then
+		eggFails = 0
+		eggCool = now + CFG.EggCooldown
+		eggInfo = "đã mở trứng " .. eggCount .. " lần"
+	else
+		eggFails += 1
+		eggCool = now + math.min(CFG.EggCooldown * (2 ^ (eggFails - 1)), 120)
+		eggInfo = "lỗi: " .. tostring(err)
+	end
+	if timerOn then
+		timerEnd = os.clock() + math.max(timerSecs, ok and 0 or (eggCool - now))
+	end
+end
+
+task.spawn(function()
+	while alive do
+		task.wait(0.5)
+		local okL, eL = pcall(function()
+			starsNow = readStars()
+			if eggBusy then return end
+			local now = os.clock()
+			if now < eggCool then return end
+			local char = lp.Character
+			local hum = char and char:FindFirstChildOfClass("Humanoid")
+			if not (hum and hum.Health > 0) then return end
+
+			local go = false
+			if timerOn and timerEnd and now >= timerEnd then
+				go = true
+			elseif eggAuto and starsNow and starsNow >= CFG.EggStars then
+				go = true
+			end
+			if go then eggTrip() end
+		end)
+		if not okL then lastErr, lastErrAt = tostring(eL), os.clock() end
+	end
+end)
+
+----------------------------------------------------------------
+-- BƯỚC CHÍNH (mỗi khung hình)
+----------------------------------------------------------------
+local function step(dt)
+	if not alive then return end
+	lastStepAt = os.clock()
+	dt = dt or 0.016
+
+	local char = lp.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local hrp = char and char:FindFirstChild("HumanoidRootPart")
+	if not (hum and hrp) or hum.Health <= 0 then stopFly() return end
+
+	-- đang đi mở trứng: bay theo lệnh của chuyến đi trứng, tạm dừng nhặt sao
+	if eggBusy then
+		if eggGoal then
+			local diff = eggGoal - hrp.Position
+			local d = diff.Magnitude
+			if d <= CFG.EggReach then
+				setFly(hrp, Vector3.zero, dt)
+			else
+				local speed = math.max(math.min(CFG.EggFlySpeed, d * 3), 15)
+				setFly(hrp, diff.Unit * speed, dt)
+			end
+		elseif eggHover then
+			setFly(hrp, Vector3.zero, dt)
+		else
+			stopFly()
+		end
+		return
+	end
+
+	if not enabled then stopFly() return end
+
+	local now = os.clock()
+	if now - lastFilter > 1 then
+		lastFilter = now
+		refreshFilter()
+	end
+
+	-- chưa có đường (vd vừa đổi server, không lưu được file) -> tự đặt khi đang đua
+	if CFG.OnlyTrack and not calib and now - lastCalib > 1 then
+		lastCalib = now
+		if flat(hrp.AssemblyLinearVelocity).Magnitude >= CFG.AutoCalibSpeed then
+			calibrateHere()
+		end
+	end
+
+	local canCollect = (not CFG.OnlyTrack) or calib ~= nil
+	if not canCollect then target = nil end
+	if target and not target.Parent then target = nil end
+
+	-- chỉ chọn sao mới khi đã nhặt xong sao cũ
+	if canCollect and not target and now - lastPick > 0.1 then
+		lastPick = now
+		pickTarget(hrp)
+	end
+
+	-- bỏ qua sao nếu không tiến lại gần được hoặc đứng cạnh mà không nhặt được
+	if target then
+		local dist = (target.Position - hrp.Position).Magnitude
+		if dist < progDist - 0.5 then
+			progDist = dist
+			progT = now
+		elseif now - progT > CFG.StuckTime then
+			ignored[target] = now + CFG.IgnoreTime
+			target, nearSince = nil, nil
+		end
+		if target then
+			if dist < 4 then
+				nearSince = nearSince or now
+				if now - nearSince > 1.5 then
+					ignored[target] = now + CFG.IgnoreTime
+					target, nearSince = nil, nil
+				end
+			else
+				nearSince = nil
+			end
+		end
+	end
+
+	if canCollect then collect(hrp, hum, not CFG.Fly) end
+
+	if not canCollect then
+		status = "chưa có đường: đứng trên đường đua rồi bấm BẮT ĐẦU"
+		stopFly()
+		return
+	end
+
+	if target then
+		lastHave = now
+		status = "đang nhặt sao (" .. starCount .. " sao trên map)"
+		local diff = target.Position - hrp.Position
+		local dist = diff.Magnitude
+		if CFG.Fly then
+			local speed = math.min(CFG.FlySpeed, math.max(dist * 4, 20))
+			local desired = dist > 1.5 and diff.Unit * speed or Vector3.zero
+			setFly(hrp, desired, dt)
+		else
+			stopFly()
+			walk(hrp, hum, diff)
+		end
+	else
+		status = "hết sao trong tầm, đang chờ"
+		if CFG.Fly and now - lastHave < 1 then
+			setFly(hrp, Vector3.zero, dt) -- đứng yên chờ chọn sao tiếp, không bị rơi
+		else
+			stopFly()
+			if CFG.AutoForward and not CFG.Fly then hum:Move(Vector3.new(0, 0, -1), true) end
+		end
+	end
+end
+
+local hb = nil
+local function bindLoop()
+	if hb then pcall(function() hb:Disconnect() end) end
+	hb = RunService.Heartbeat:Connect(function(dt)
+		local ok, e = pcall(step, dt)
+		if not ok then
+			lastErr, lastErrAt = tostring(e), os.clock()
+			if CFG.Debug then warn("[AutoSao] " .. tostring(e)) end
+		end
+	end)
+end
+bindLoop()
+
+----------------------------------------------------------------
+-- HÀNH ĐỘNG CỦA NÚT BẤM
+----------------------------------------------------------------
+local function setFarm(v, fromUser)
+	if v then
+		if fromUser then
+			if not calibrateHere() and not calib then
+				notify("Hãy đứng trên đường đua rồi bấm lại")
+				return
+			end
+		end
+		enabled = true
+		target, zoneCenter = nil, nil
+	else
+		enabled = false
+		target = nil
+		stopFly()
+		status = "đã dừng"
+	end
+	saveRun(enabled)
+end
+
+local function toggleEgg()
+	eggAuto = not eggAuto
+	saveEgg(eggAuto)
+	notify(eggAuto and ("Đủ " .. fmt(CFG.EggStars) .. " sao sẽ tự mở trứng") or "Đã tắt mở trứng theo sao")
+end
+
+local function applyTimer(on)
+	if on then
+		local s = parseDuration(ui.box and ui.box.Text or timerText)
+		if not s then
+			notify("Giờ không hợp lệ, ví dụ: 20s, 5m, 1h30m")
+			return
+		end
+		timerText = ui.box and ui.box.Text or timerText
+		timerSecs = math.max(s, CFG.MinTimer)
+		timerEnd = os.clock() + timerSecs
+		timerOn = true
+		notify("Hẹn giờ: " .. fmtTime(timerSecs) .. " nữa sẽ mở trứng")
+	else
+		timerOn = false
+		timerEnd = nil
+		if ui.box then timerText = ui.box.Text end
+		notify("Đã tắt hẹn giờ")
+	end
+	saveTimer()
+end
+
+local function saveLobbyHere()
+	local c = lp.Character
+	local r = c and c:FindFirstChild("HumanoidRootPart")
+	if not r then notify("Chưa có nhân vật") return end
+	lobbyCF = r.CFrame
+	saveLobby()
+	notify("Đã lưu vị trí sảnh")
+end
+
+----------------------------------------------------------------
+-- GIAO DIỆN (menu)
+----------------------------------------------------------------
+local COL_OFF  = Color3.fromRGB(58, 58, 76)
+local COL_ON   = Color3.fromRGB(46, 160, 90)
+local COL_BUSY = Color3.fromRGB(220, 140, 40)
+local COL_STOP = Color3.fromRGB(190, 60, 60)
+
+local uiPos = nil
+local dragging, dragStart, startPos = false, nil, nil
+
+local function mk(class, props, parent)
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	o.Parent = parent
+	return o
+end
+
+local function guiParent()
+	if gethui then
+		local ok, h = pcall(gethui)
+		if ok and h then return h end
+	end
+	local ok = pcall(function() return CoreGui:GetChildren() end)
+	if ok then return CoreGui end
+	return lp:WaitForChild("PlayerGui")
+end
+
+local function mkBtn(parent, text, pos, size, textSize)
+	local b = mk("TextButton", {
+		Text = text, Position = pos, Size = size,
+		Font = Enum.Font.SourceSansBold, TextSize = textSize or 16, TextWrapped = true,
+		TextColor3 = Color3.new(1, 1, 1), BackgroundColor3 = COL_OFF,
+		BorderSizePixel = 0, AutoButtonColor = true,
+	}, parent)
+	mk("UICorner", { CornerRadius = UDim.new(0, 6) }, b)
+	return b
+end
+
+local function buildGui()
+	if ui.gui then pcall(function() ui.gui:Destroy() end) end
+	ui = {}
+
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "AutoSaoGui"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 999
+	if syn and syn.protect_gui then pcall(syn.protect_gui, gui) end
+
+	local frame = mk("Frame", {
+		Name = "Main", Size = UDim2.fromOffset(210, 300),
+		Position = uiPos or UDim2.new(0, 12, 0.25, 0),
+		BackgroundColor3 = Color3.fromRGB(24, 24, 32), BorderSizePixel = 0, Active = true,
+	}, gui)
+	mk("UICorner", { CornerRadius = UDim.new(0, 8) }, frame)
+
+	-- thanh tiêu đề (kéo để di chuyển)
+	local title = mk("TextButton", {
+		Text = "AUTO SAO v4", Size = UDim2.new(1, -34, 0, 28), Position = UDim2.fromOffset(0, 0),
+		Font = Enum.Font.SourceSansBold, TextSize = 16, TextColor3 = Color3.new(1, 1, 1),
+		BackgroundColor3 = Color3.fromRGB(40, 40, 56), BorderSizePixel = 0, AutoButtonColor = false,
+	}, frame)
+	mk("UICorner", { CornerRadius = UDim.new(0, 8) }, title)
+
+	local mini = mkBtn(frame, "-", UDim2.new(1, -32, 0, 0), UDim2.fromOffset(32, 28), 20)
+	mini.BackgroundColor3 = Color3.fromRGB(40, 40, 56)
+
+	title.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging, dragStart, startPos = true, i.Position, frame.Position
+			i.Changed:Connect(function()
+				if i.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+
+	local body = mk("Frame", {
+		Name = "Body", Position = UDim2.fromOffset(0, 32), Size = UDim2.new(1, 0, 1, -32),
+		BackgroundTransparency = 1,
+	}, frame)
+
+	-- nút 1: nhặt sao
+	ui.btnFarm = mkBtn(body, "BẮT ĐẦU", UDim2.fromOffset(8, 0), UDim2.fromOffset(194, 38), 17)
+	-- nút 2: mở trứng khi đủ sao
+	ui.btnEgg = mkBtn(body, "MỞ TRỨNG 8K: TẮT", UDim2.fromOffset(8, 44), UDim2.fromOffset(194, 38), 16)
+	-- ô giờ + nút hẹn (nằm ngay dưới nút mở trứng)
+	ui.box = mk("TextBox", {
+		Text = timerText, PlaceholderText = "vd 20s", ClearTextOnFocus = false,
+		Position = UDim2.fromOffset(8, 88), Size = UDim2.fromOffset(88, 32),
+		Font = Enum.Font.SourceSansBold, TextSize = 16, TextColor3 = Color3.new(1, 1, 1),
+		PlaceholderColor3 = Color3.fromRGB(150, 150, 160),
+		BackgroundColor3 = Color3.fromRGB(36, 36, 48), BorderSizePixel = 0,
+	}, body)
+	mk("UICorner", { CornerRadius = UDim.new(0, 6) }, ui.box)
+	ui.btnTimer = mkBtn(body, "HẸN: TẮT", UDim2.fromOffset(102, 88), UDim2.fromOffset(100, 32), 14)
+	-- nút lưu sảnh
+	ui.btnLobby = mkBtn(body, "LƯU SẢNH (đứng ở sảnh rồi bấm)", UDim2.fromOffset(8, 126), UDim2.fromOffset(194, 28), 13)
+	-- dòng trạng thái
+	ui.lbl = mk("TextLabel", {
+		Text = "", Position = UDim2.fromOffset(8, 160), Size = UDim2.fromOffset(194, 104),
+		BackgroundTransparency = 1, Font = Enum.Font.SourceSans, TextSize = 14,
+		TextColor3 = Color3.fromRGB(210, 210, 220), TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+	}, body)
+
+	ui.btnFarm.Activated:Connect(function() setFarm(not enabled, true) end)
+	ui.btnEgg.Activated:Connect(toggleEgg)
+	ui.btnTimer.Activated:Connect(function() applyTimer(not timerOn) end)
+	ui.btnLobby.Activated:Connect(saveLobbyHere)
+	ui.box.FocusLost:Connect(function()
+		timerText = ui.box.Text
+		if timerOn then applyTimer(true) else saveTimer() end
+	end)
+
+	local minimized = false
+	mini.Activated:Connect(function()
+		minimized = not minimized
+		body.Visible = not minimized
+		frame.Size = minimized and UDim2.fromOffset(210, 28) or UDim2.fromOffset(210, 300)
+		mini.Text = minimized and "+" or "-"
+	end)
+
+	ui.gui, ui.frame = gui, frame
+	gui.Parent = guiParent()
+end
+
+track(UserInputService.InputChanged:Connect(function(i)
+	if dragging and ui.frame
+		and (i.UserInputType == Enum.UserInputType.Touch or i.UserInputType == Enum.UserInputType.MouseMovement) then
+		local d = i.Position - dragStart
+		uiPos = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		ui.frame.Position = uiPos
+	end
+end))
+
+local function refreshUI()
+	if not (ui.gui and ui.gui.Parent) then return end
+	local now = os.clock()
+
+	ui.btnFarm.Text = enabled and "DỪNG (đang chạy)" or "BẮT ĐẦU"
+	ui.btnFarm.BackgroundColor3 = enabled and COL_STOP or COL_ON
+
+	if eggBusy then
+		ui.btnEgg.Text = "ĐANG MỞ TRỨNG..."
+		ui.btnEgg.BackgroundColor3 = COL_BUSY
+	else
+		ui.btnEgg.Text = eggAuto and ("MỞ TRỨNG 8K: BẬT") or "MỞ TRỨNG 8K: TẮT"
+		ui.btnEgg.BackgroundColor3 = eggAuto and COL_ON or COL_OFF
+	end
+
+	if timerOn and timerEnd then
+		ui.btnTimer.Text = eggBusy and "HẸN: BẬT" or ("HẸN: BẬT " .. fmtTime(timerEnd - now))
+		ui.btnTimer.BackgroundColor3 = COL_ON
+	else
+		ui.btnTimer.Text = "HẸN: TẮT"
+		ui.btnTimer.BackgroundColor3 = COL_OFF
+	end
+
+	local lines = {}
+	lines[1] = (now < noticeUntil and notice ~= "") and notice or (status ~= "" and status or "...")
+	lines[2] = "Sao: " .. (starsNow and fmt(starsNow) or "?") .. " / " .. fmt(CFG.EggStars)
+	if eggInfo ~= "" then lines[3] = "Trứng: " .. eggInfo end
+	if now - lastErrAt < 20 then lines[#lines + 1] = "LỖI: " .. string.sub(lastErr, 1, 110) end
+	ui.lbl.Text = table.concat(lines, "\n")
+	ui.lbl.TextColor3 = (now - lastErrAt < 20) and Color3.fromRGB(255, 130, 130) or Color3.fromRGB(210, 210, 220)
+end
+
+buildGui()
+task.spawn(function()
+	while alive do
+		local okU, eU = pcall(refreshUI)
+		if not okU then lastErr, lastErrAt = tostring(eU), os.clock() end
+		task.wait(0.25)
+	end
+end)
+
+----------------------------------------------------------------
+-- TỰ VÀO LẠI KHI BỊ VĂNG / MẤT KẾT NỐI
+----------------------------------------------------------------
+local rejoining = false
+local function rejoin()
+	if rejoining or not CFG.AutoRejoin or not alive then return end
+	rejoining = true
+	task.delay(3, function()
+		pcall(function() TeleportService:Teleport(game.PlaceId, lp) end)
+		task.delay(15, function() rejoining = false end)
+	end)
+end
+
+track(GuiService.ErrorMessageChanged:Connect(function(msg)
+	if msg and msg ~= "" then rejoin() end
+end))
+track(TeleportService.TeleportInitFailed:Connect(function() rejoin() end))
+task.spawn(function()
+	pcall(function()
+		local overlay = CoreGui:WaitForChild("RobloxPromptGui", 10):WaitForChild("promptOverlay", 10)
+		track(overlay.ChildAdded:Connect(function(c)
+			if c.Name == "ErrorPrompt" then rejoin() end
+		end))
+	end)
+end)
+
+----------------------------------------------------------------
+-- WATCHDOG: tự gắn lại vòng lặp và menu nếu bị mất
+----------------------------------------------------------------
+task.spawn(function()
+	while alive do
+		task.wait(1.5)
+		pcall(function()
+			if os.clock() - lastStepAt > 3 then bindLoop() end
+			if not (ui.gui and ui.gui.Parent) then buildGui() end
+		end)
+	end
+end)
+
+----------------------------------------------------------------
+-- DỪNG HẲN (khi chạy lại script)
+----------------------------------------------------------------
+local function stopAll()
+	alive = false
+	for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+	if hb then pcall(function() hb:Disconnect() end) end
+	stopFly()
+	if fly.lv then pcall(function() fly.lv:Destroy() end) end
+	if fly.att then pcall(function() fly.att:Destroy() end) end
+	if ui.gui then pcall(function() ui.gui:Destroy() end) end
+	eggBusy = false
+end
+
+env.AutoSao = { Stop = stopAll }
+
+if enabled then status = "tiếp tục chạy sau khi đổi server" end
+]==]
+
+-- Nối 3 phần lại và chạy
+-- Hiện thông báo ngay trên màn hình (điện thoại không xem được console)
+local function report(text, isErr)
+	pcall(function()
+		print("[AutoSao] " .. text)
+		local parent
+		if gethui then
+			local ok, h = pcall(gethui)
+			if ok and h then parent = h end
+		end
+		parent = parent or game:GetService("CoreGui")
+		local old = parent:FindFirstChild("AutoSaoToast")
+		if old then old:Destroy() end
+		local gui = Instance.new("ScreenGui")
+		gui.Name = "AutoSaoToast"
+		gui.ResetOnSpawn = false
+		gui.DisplayOrder = 1000
+		local b = Instance.new("TextButton")
+		b.Size = UDim2.new(0.9, 0, 0, 0)
+		b.AutomaticSize = Enum.AutomaticSize.Y
+		b.Position = UDim2.new(0.05, 0, 0, 36)
+		b.BackgroundColor3 = isErr and Color3.fromRGB(160, 30, 30) or Color3.fromRGB(30, 120, 65)
+		b.TextColor3 = Color3.new(1, 1, 1)
+		b.TextWrapped = true
+		b.TextSize = 16
+		b.Font = Enum.Font.SourceSansBold
+		b.Text = text
+		b.Parent = gui
+		b.Activated:Connect(function() gui:Destroy() end)
+		gui.Parent = parent
+		task.delay(isErr and 300 or 5, function() gui:Destroy() end)
+	end)
+end
+
+report("AutoSao v4: đang tải...", false)
+
+local p1, p2, p3 = E.AutoSaoP1, E.AutoSaoP2, E.AutoSaoP3
+if not (p1 and p2 and p3) then
+	local miss = {}
+	if not p1 then miss[#miss + 1] = "1" end
+	if not p2 then miss[#miss + 1] = "2" end
+	if not p3 then miss[#miss + 1] = "3" end
+	report("AutoSao v4: chưa nạp phần " .. table.concat(miss, ", ") .. ". Hãy chạy phần 1, rồi 2, rồi 3 theo thứ tự.", true)
+	return
+end
+local SRC = p1 .. p2 .. p3
+
+local fn, err = loadstring(SRC)
+if not fn then
+	report("AutoSao v4 - LỖI CÚ PHÁP:\n" .. string.sub(tostring(err), 1, 400) .. "\n(chạm để tắt)", true)
+	return
+end
+
+local ok, e = xpcall(fn, function(m)
+	return tostring(m) .. "\n" .. string.sub(debug.traceback(), 1, 200)
+end, SRC)
+if ok then
+	report("AutoSao v4: đã tải xong. Menu nằm bên trái màn hình.", false)
+else
+	report("AutoSao v4 - LỖI KHI CHẠY:\n" .. string.sub(tostring(e), 1, 400) .. "\n(chạm để tắt)", true)
+end
+-- HẾT PHẦN 3/3 (cuối file không có dòng này = bạn chép thiếu)
