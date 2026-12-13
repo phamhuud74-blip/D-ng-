@@ -1,0 +1,1398 @@
+--[[ KTION HUB v2 | PHAN 1/4 - GIAO DIEN
+     Tab, nut, cong tac, o chon, nut tang giam, nhan trang thai ]]
+KT = {flags = {}, setters = {}}
+do
+    local Players = game:GetService("Players")
+    local UIS     = game:GetService("UserInputService")
+    local plr     = Players.LocalPlayer
+    if not game:IsLoaded() then game.Loaded:Wait() end
+    local function guiParent()
+        local ok, p = pcall(function() return gethui and gethui() or game:GetService("CoreGui") end)
+        if ok and p then return p end
+        return plr:WaitForChild("PlayerGui")
+    end
+    local parent = guiParent()
+    local old = parent:FindFirstChild("KtionHubV2")
+    if old then old:Destroy() end
+    local C = {
+        bg   = Color3.fromRGB(30, 30, 36),
+        top  = Color3.fromRGB(45, 45, 54),
+        side = Color3.fromRGB(38, 38, 46),
+        btn  = Color3.fromRGB(52, 52, 64),
+        on   = Color3.fromRGB(46, 160, 67),
+        off  = Color3.fromRGB(160, 50, 50),
+        sel  = Color3.fromRGB(60, 90, 160),
+        text = Color3.fromRGB(255, 255, 255),
+        dim  = Color3.fromRGB(200, 200, 210),
+        sec  = Color3.fromRGB(120, 170, 255),
+    }
+    local function make(class, props, par)
+        local o = Instance.new(class)
+        for k, v in pairs(props) do o[k] = v end
+        if par then o.Parent = par end
+        return o
+    end
+    local function corner(o, r)
+        make("UICorner", {CornerRadius = UDim.new(0, r or 6)}, o)
+    end
+    local function list(par, pad)
+        return make("UIListLayout", {
+            Padding = UDim.new(0, pad or 4),
+            SortOrder = Enum.SortOrder.LayoutOrder,
+            HorizontalAlignment = Enum.HorizontalAlignment.Center,
+        }, par)
+    end
+    local gui = make("ScreenGui", {Name = "KtionHubV2", ResetOnSpawn = false}, parent)
+    local Main = make("Frame", {
+        Size = UDim2.new(0, 450, 0, 262),
+        Position = UDim2.new(0, 110, 0, 10),
+        BackgroundColor3 = C.bg,
+        BorderSizePixel = 0,
+        ClipsDescendants = true,
+    }, gui)
+    corner(Main, 8)
+    local Top = make("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 28),
+        BackgroundColor3 = C.top,
+        BorderSizePixel = 0,
+        Font = Enum.Font.SourceSansBold,
+        TextSize = 17,
+        TextColor3 = C.text,
+        Text = "KTION HUB v2",
+    }, Main)
+    corner(Top, 8)
+    local MinBtn = make("TextButton", {
+        Size = UDim2.new(0, 28, 0, 28),
+        Position = UDim2.new(1, -28, 0, 0),
+        BackgroundTransparency = 1,
+        Font = Enum.Font.SourceSansBold,
+        TextSize = 22,
+        TextColor3 = C.text,
+        Text = "-",
+    }, Top)
+    local Body = make("Frame", {
+        Size = UDim2.new(1, 0, 1, -28),
+        Position = UDim2.new(0, 0, 0, 28),
+        BackgroundTransparency = 1,
+    }, Main)
+    local Side = make("ScrollingFrame", {
+        Size = UDim2.new(0, 92, 1, 0),
+        BackgroundColor3 = C.side,
+        BorderSizePixel = 0,
+        ScrollBarThickness = 2,
+        CanvasSize = UDim2.new(0, 0, 0, 0),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+    }, Body)
+    list(Side, 4)
+    make("UIPadding", {PaddingTop = UDim.new(0, 4), PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 4)}, Side)
+    local Pages = make("Frame", {
+        Size = UDim2.new(1, -92, 1, 0),
+        Position = UDim2.new(0, 92, 0, 0),
+        BackgroundTransparency = 1,
+    }, Body)
+    -- keo tha cua so
+    do
+        local dragging, dragInput, dragStart, startPos
+        Top.InputBegan:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+                dragging = true
+                dragStart = input.Position
+                startPos = Main.Position
+                input.Changed:Connect(function()
+                    if input.UserInputState == Enum.UserInputState.End then dragging = false end
+                end)
+            end
+        end)
+        Top.InputChanged:Connect(function(input)
+            if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+                dragInput = input
+            end
+        end)
+        UIS.InputChanged:Connect(function(input)
+            if input == dragInput and dragging then
+                local d = input.Position - dragStart
+                Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+            end
+        end)
+    end
+    local minimized = false
+    MinBtn.MouseButton1Click:Connect(function()
+        minimized = not minimized
+        Body.Visible = not minimized
+        Main.Size = minimized and UDim2.new(0, 450, 0, 28) or UDim2.new(0, 450, 0, 262)
+        MinBtn.Text = minimized and "+" or "-"
+    end)
+    -- thong bao nho
+    function KT.Notify(text)
+        pcall(function()
+            game:GetService("StarterGui"):SetCore("SendNotification", {Title = "Ktion Hub", Text = tostring(text), Duration = 4})
+        end)
+    end
+    -- chay ham an toan (khong lam chet script khi loi)
+    function KT.Safe(fn, ...)
+        local ok, err = pcall(fn, ...)
+        if not ok then warn("[Ktion] " .. tostring(err)) end
+        return ok
+    end
+    -- TAB
+    local tabs = {}
+    local function showTab(t)
+        for _, x in ipairs(tabs) do
+            local on = (x == t)
+            x.page.Visible = on
+            x.btn.BackgroundColor3 = on and C.sel or C.btn
+        end
+    end
+    function KT.Tab(name)
+        local btn = make("TextButton", {
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundColor3 = C.btn,
+            BorderSizePixel = 0,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 14,
+            TextColor3 = C.text,
+            Text = name,
+        }, Side)
+        corner(btn, 6)
+        local page = make("ScrollingFrame", {
+            Size = UDim2.new(1, 0, 1, 0),
+            BackgroundTransparency = 1,
+            BorderSizePixel = 0,
+            ScrollBarThickness = 3,
+            CanvasSize = UDim2.new(0, 0, 0, 0),
+            AutomaticCanvasSize = Enum.AutomaticSize.Y,
+            Visible = false,
+        }, Pages)
+        list(page, 5)
+        make("UIPadding", {PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 8)}, page)
+        local t = {btn = btn, page = page}
+        tabs[#tabs + 1] = t
+        btn.MouseButton1Click:Connect(function() showTab(t) end)
+        if #tabs == 1 then showTab(t) end
+        return t
+    end
+    -- THANH PHAN
+    function KT.Section(t, text)
+        return make("TextLabel", {
+            Size = UDim2.new(1, -12, 0, 20),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 15,
+            TextColor3 = C.sec,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Text = "== " .. text .. " ==",
+        }, t.page)
+    end
+    function KT.Label(t, text)
+        return make("TextLabel", {
+            Size = UDim2.new(1, -12, 0, 18),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            Font = Enum.Font.SourceSans,
+            TextSize = 14,
+            TextColor3 = C.dim,
+            TextWrapped = true,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Text = text,
+        }, t.page)
+    end
+    function KT.Button(t, text, cb)
+        local b = make("TextButton", {
+            Size = UDim2.new(1, -12, 0, 28),
+            BackgroundColor3 = C.btn,
+            BorderSizePixel = 0,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 14,
+            TextColor3 = C.text,
+            Text = text,
+        }, t.page)
+        corner(b, 6)
+        b.MouseButton1Click:Connect(function()
+            task.spawn(KT.Safe, cb)
+        end)
+        return b
+    end
+    function KT.Toggle(t, text, flag, default, cb)
+        local b = make("TextButton", {
+            Size = UDim2.new(1, -12, 0, 28),
+            BorderSizePixel = 0,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 14,
+            TextColor3 = C.text,
+            Text = "",
+        }, t.page)
+        corner(b, 6)
+        local function paint()
+            local on = KT.flags[flag]
+            b.Text = text .. ": " .. (on and "BAT" or "TAT")
+            b.BackgroundColor3 = on and C.on or C.off
+        end
+        KT.flags[flag] = default and true or false
+        paint()
+        local function set(v, silent)
+            KT.flags[flag] = v and true or false
+            paint()
+            if cb and not silent then task.spawn(KT.Safe, cb, KT.flags[flag]) end
+        end
+        KT.setters[flag] = set
+        b.MouseButton1Click:Connect(function() set(not KT.flags[flag]) end)
+        return b
+    end
+    function KT.Stepper(t, text, flag, min, max, step, default, cb)
+        local row = make("Frame", {
+            Size = UDim2.new(1, -12, 0, 28),
+            BackgroundColor3 = C.btn,
+            BorderSizePixel = 0,
+        }, t.page)
+        corner(row, 6)
+        local lbl = make("TextLabel", {
+            Size = UDim2.new(1, -66, 1, 0),
+            Position = UDim2.new(0, 8, 0, 0),
+            BackgroundTransparency = 1,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 14,
+            TextColor3 = C.text,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Text = "",
+        }, row)
+        local function sbtn(txt, x)
+            local s = make("TextButton", {
+                Size = UDim2.new(0, 28, 0, 22),
+                Position = UDim2.new(1, x, 0, 3),
+                BackgroundColor3 = C.top,
+                BorderSizePixel = 0,
+                Font = Enum.Font.SourceSansBold,
+                TextSize = 18,
+                TextColor3 = C.text,
+                Text = txt,
+            }, row)
+            corner(s, 4)
+            return s
+        end
+        local minus, plus = sbtn("-", -62), sbtn("+", -32)
+        KT.flags[flag] = default
+        local function paint() lbl.Text = text .. ": " .. tostring(KT.flags[flag]) end
+        paint()
+        local function bump(d)
+            local v = math.clamp(KT.flags[flag] + d, min, max)
+            v = math.floor(v * 100 + 0.5) / 100
+            KT.flags[flag] = v
+            paint()
+            if cb then task.spawn(KT.Safe, cb, v) end
+        end
+        minus.MouseButton1Click:Connect(function() bump(-step) end)
+        plus.MouseButton1Click:Connect(function() bump(step) end)
+    end
+    function KT.Dropdown(t, text, flag, values, default, cb)
+        local holder = make("Frame", {
+            Size = UDim2.new(1, -12, 0, 28),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+        }, t.page)
+        make("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, holder)
+        local head = make("TextButton", {
+            Size = UDim2.new(1, 0, 0, 28),
+            BackgroundColor3 = C.sel,
+            BorderSizePixel = 0,
+            Font = Enum.Font.SourceSansBold,
+            TextSize = 14,
+            TextColor3 = C.text,
+            Text = "",
+            LayoutOrder = 1,
+        }, holder)
+        corner(head, 6)
+        local box = make("Frame", {
+            Size = UDim2.new(1, 0, 0, 0),
+            AutomaticSize = Enum.AutomaticSize.Y,
+            BackgroundTransparency = 1,
+            Visible = false,
+            LayoutOrder = 2,
+        }, holder)
+        make("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.LayoutOrder}, box)
+        KT.flags[flag] = default
+        local obj = {}
+        local function paint()
+            head.Text = text .. ": " .. tostring(KT.flags[flag] or "-") .. "  (bam de chon)"
+        end
+        function obj.Set(v)
+            KT.flags[flag] = v
+            paint()
+            if cb then task.spawn(KT.Safe, cb, v) end
+        end
+        function obj.Refresh(vals)
+            for _, c in ipairs(box:GetChildren()) do
+                if c:IsA("TextButton") then c:Destroy() end
+            end
+            for _, v in ipairs(vals) do
+                local b = make("TextButton", {
+                    Size = UDim2.new(1, -10, 0, 24),
+                    BackgroundColor3 = C.btn,
+                    BorderSizePixel = 0,
+                    Font = Enum.Font.SourceSans,
+                    TextSize = 14,
+                    TextColor3 = C.text,
+                    Text = tostring(v),
+                }, box)
+                corner(b, 4)
+                b.MouseButton1Click:Connect(function()
+                    obj.Set(v)
+                    box.Visible = false
+                end)
+            end
+        end
+        head.MouseButton1Click:Connect(function()
+            if not box.Visible and type(values) == "function" then obj.Refresh(values()) end
+            box.Visible = not box.Visible
+        end)
+        obj.Refresh(type(values) == "function" and values() or values)
+        paint()
+        return obj
+    end
+end
+print("[Ktion] Phan 1 OK - giao dien")
+--[[ KTION HUB v2 | PHAN 2/4 - DU LIEU
+     Nhan dien Sea, ham goi remote, bang quest theo level ]]
+do
+    local plr = game:GetService("Players").LocalPlayer
+    local RS  = game:GetService("ReplicatedStorage")
+    local pid = game.PlaceId
+    KT.Sea = (pid == 2753915549 and 1) or (pid == 4442272183 and 2) or (pid == 7449423635 and 3) or 0
+    if KT.Sea == 0 then
+        KT.Notify("Day khong phai Blox Fruits")
+        warn("[Ktion] Khong phai Blox Fruits (PlaceId " .. tostring(pid) .. ")")
+        return
+    end
+    repeat task.wait() until plr:FindFirstChild("Data") and plr.Data:FindFirstChild("Level")
+    -- goi remote CommF_ (cua hang, doi phe, ...)
+    function KT.Fire(...)
+        local args = table.pack(...)
+        local ok, res = pcall(function()
+            return RS.Remotes.CommF_:InvokeServer(table.unpack(args, 1, args.n))
+        end)
+        if ok then return res end
+        return nil
+    end
+    -- BANG QUEST: Q(sea, level tu, ten day du, so quest, ten quest, ten quai, vi tri NPC, [cua vao])
+    local V = Vector3.new
+    local data = {{}, {}, {}}
+    local function Q(sea, minLv, mon, lq, nq, nm, pos, ent)
+        table.insert(data[sea], {
+            minLv = minLv, Mon = mon, LevelQuest = lq, NameQuest = nq,
+            NameMon = nm, CF = CFrame.new(pos), Ent = ent,
+        })
+    end
+    local E_FISH   = V(61163.85, 11.68, 1819.78)
+    local E_GODS   = V(-4607.82, 872.54, -1667.56)
+    local E_SHANDA = V(-7894.62, 5547.14, -380.29)
+    local E_SHIP   = V(923.21, 126.98, 32852.83)
+    local E_FROST  = V(-6508.56, 5000.03, -132.84)
+    -- SEA 1
+    Q(1, 1,   "Bandit [Lv. 5]",                1, "BanditQuest1",   "Bandit",              V(1059.37, 15.45, 1550.42))
+    Q(1, 10,  "Monkey [Lv. 14]",               1, "JungleQuest",    "Monkey",              V(-1598.09, 35.55, 153.38))
+    Q(1, 15,  "Gorilla [Lv. 20]",              2, "JungleQuest",    "Gorilla",             V(-1598.09, 35.55, 153.38))
+    Q(1, 30,  "Pirate [Lv. 35]",               1, "BuggyQuest1",    "Pirate",              V(-1141.07, 4.10, 3831.55))
+    Q(1, 40,  "Brute [Lv. 45]",                2, "BuggyQuest1",    "Brute",               V(-1141.07, 4.10, 3831.55))
+    Q(1, 60,  "Desert Bandit [Lv. 60]",        1, "DesertQuest",    "Desert Bandit",       V(894.49, 5.14, 4392.43))
+    Q(1, 75,  "Desert Officer [Lv. 70]",       2, "DesertQuest",    "Desert Officer",      V(894.49, 5.14, 4392.43))
+    Q(1, 90,  "Snow Bandit [Lv. 90]",          1, "SnowQuest",      "Snow Bandit",         V(1389.74, 88.15, -1298.91))
+    Q(1, 100, "Snowman [Lv. 100]",             2, "SnowQuest",      "Snowman",             V(1389.74, 88.15, -1298.91))
+    Q(1, 120, "Chief Petty Officer [Lv. 120]", 1, "MarineQuest2",   "Chief Petty Officer", V(-5039.59, 27.35, 4324.68))
+    Q(1, 150, "Sky Bandit [Lv. 150]",          1, "SkyQuest",       "Sky Bandit",          V(-4839.53, 716.37, -2619.44))
+    Q(1, 175, "Dark Master [Lv. 175]",         2, "SkyQuest",       "Dark Master",         V(-4839.53, 716.37, -2619.44))
+    Q(1, 190, "Prisoner [Lv. 190]",            1, "PrisonerQuest",  "Prisoner",            V(5308.93, 1.66, 475.12))
+    Q(1, 210, "Dangerous Prisoner [Lv. 210]",  2, "PrisonerQuest",  "Dangerous Prisoner",  V(5308.93, 1.66, 475.12))
+    Q(1, 250, "Toga Warrior [Lv. 250]",        1, "ColosseumQuest", "Toga Warrior",        V(-1580.05, 6.35, -2986.48))
+    Q(1, 275, "Gladiator [Lv. 275]",           2, "ColosseumQuest", "Gladiator",           V(-1580.05, 6.35, -2986.48))
+    Q(1, 300, "Military Soldier [Lv. 300]",    1, "MagmaQuest",     "Military Soldier",    V(-5313.37, 10.95, 8515.29))
+    Q(1, 325, "Military Spy [Lv. 325]",        2, "MagmaQuest",     "Military Spy",        V(-5313.37, 10.95, 8515.29))
+    Q(1, 375, "Fishman Warrior [Lv. 375]",     1, "FishmanQuest",   "Fishman Warrior",     V(61122.65, 18.50, 1569.40), E_FISH)
+    Q(1, 400, "Fishman Commando [Lv. 400]",    2, "FishmanQuest",   "Fishman Commando",    V(61122.65, 18.50, 1569.40), E_FISH)
+    Q(1, 450, "God's Guard [Lv. 450]",         1, "SkyExp1Quest",   "God's Guard",         V(-4721.89, 843.87, -1949.97), E_GODS)
+    Q(1, 475, "Shanda [Lv. 475]",              2, "SkyExp1Quest",   "Shanda",              V(-7859.10, 5544.19, -381.48), E_SHANDA)
+    Q(1, 525, "Royal Squad [Lv. 525]",         1, "SkyExp2Quest",   "Royal Squad",         V(-7906.82, 5634.66, -1411.99))
+    Q(1, 550, "Royal Soldier [Lv. 550]",       2, "SkyExp2Quest",   "Royal Soldier",       V(-7906.82, 5634.66, -1411.99))
+    Q(1, 625, "Galley Pirate [Lv. 625]",       1, "FountainQuest",  "Galley Pirate",       V(5259.82, 37.35, 4050.03))
+    Q(1, 650, "Galley Captain [Lv. 650]",      2, "FountainQuest",  "Galley Captain",      V(5259.82, 37.35, 4050.03))
+    -- SEA 2
+    Q(2, 700,  "Raider [Lv. 700]",             1, "Area1Quest",         "Raider",            V(-429.54, 71.77, 1836.18))
+    Q(2, 725,  "Mercenary [Lv. 725]",          2, "Area1Quest",         "Mercenary",         V(-429.54, 71.77, 1836.18))
+    Q(2, 775,  "Swan Pirate [Lv. 775]",        1, "Area2Quest",         "Swan Pirate",       V(638.44, 71.77, 918.28))
+    Q(2, 800,  "Factory Staff [Lv. 800]",      2, "Area2Quest",         "Factory Staff",     V(632.70, 73.11, 918.67))
+    Q(2, 875,  "Marine Lieutenant [Lv. 875]",  1, "MarineQuest3",       "Marine Lieutenant", V(-2440.80, 71.71, -3216.07))
+    Q(2, 900,  "Marine Captain [Lv. 900]",     2, "MarineQuest3",       "Marine Captain",    V(-2440.80, 71.71, -3216.07))
+    Q(2, 950,  "Zombie [Lv. 950]",             1, "ZombieQuest",        "Zombie",            V(-5497.06, 47.59, -795.24))
+    Q(2, 975,  "Vampire [Lv. 975]",            2, "ZombieQuest",        "Vampire",           V(-5497.06, 47.59, -795.24))
+    Q(2, 1000, "Snow Trooper [Lv. 1000]",      1, "SnowMountainQuest",  "Snow Trooper",      V(609.86, 400.12, -5372.26))
+    Q(2, 1050, "Winter Warrior [Lv. 1050]",    2, "SnowMountainQuest",  "Winter Warrior",    V(609.86, 400.12, -5372.26))
+    Q(2, 1100, "Lab Subordinate [Lv. 1100]",   1, "IceSideQuest",       "Lab Subordinate",   V(-6064.07, 15.24, -4902.98))
+    Q(2, 1125, "Horned Warrior [Lv. 1125]",    2, "IceSideQuest",       "Horned Warrior",    V(-6064.07, 15.24, -4902.98))
+    Q(2, 1175, "Magma Ninja [Lv. 1175]",       1, "FireSideQuest",      "Magma Ninja",       V(-5428.03, 15.06, -5299.43))
+    Q(2, 1200, "Lava Pirate [Lv. 1200]",       2, "FireSideQuest",      "Lava Pirate",       V(-5428.03, 15.06, -5299.43))
+    Q(2, 1250, "Ship Deckhand [Lv. 1250]",     1, "ShipQuest1",         "Ship Deckhand",     V(1037.80, 125.09, 32911.60), E_SHIP)
+    Q(2, 1275, "Ship Engineer [Lv. 1275]",     2, "ShipQuest1",         "Ship Engineer",     V(1037.80, 125.09, 32911.60), E_SHIP)
+    Q(2, 1300, "Ship Steward [Lv. 1300]",      1, "ShipQuest2",         "Ship Steward",      V(968.81, 125.09, 33244.13), E_SHIP)
+    Q(2, 1325, "Ship Officer [Lv. 1325]",      2, "ShipQuest2",         "Ship Officer",      V(968.81, 125.09, 33244.13), E_SHIP)
+    Q(2, 1350, "Arctic Warrior [Lv. 1350]",    1, "FrostQuest",         "Arctic Warrior",    V(5667.66, 26.80, -6486.09), E_FROST)
+    Q(2, 1375, "Snow Lurker [Lv. 1375]",       2, "FrostQuest",         "Snow Lurker",       V(5667.66, 26.80, -6486.09))
+    Q(2, 1425, "Sea Soldier [Lv. 1425]",       1, "ForgottenQuest",     "Sea Soldier",       V(-3054.44, 235.54, -10142.82))
+    Q(2, 1450, "Water Fighter [Lv. 1450]",     2, "ForgottenQuest",     "Water Fighter",     V(-3054.44, 235.54, -10142.82))
+    -- SEA 3
+    Q(3, 1500, "Pirate Millionaire [Lv. 1500]",  1, "PiratePortQuest",     "Pirate Millionaire",  V(-290.07, 42.90, 5581.59))
+    Q(3, 1525, "Pistol Billionaire [Lv. 1525]",  2, "PiratePortQuest",     "Pistol Billionaire",  V(-290.07, 42.90, 5581.59))
+    Q(3, 1575, "Dragon Crew Warrior [Lv. 1575]", 1, "AmazonQuest",         "Dragon Crew Warrior", V(5832.84, 51.68, -1101.52))
+    Q(3, 1600, "Dragon Crew Archer [Lv. 1600]",  2, "AmazonQuest",         "Dragon Crew Archer",  V(5833.11, 51.60, -1103.07))
+    Q(3, 1625, "Female Islander [Lv. 1625]",     1, "AmazonQuest2",        "Female Islander",     V(5446.88, 601.63, 749.46))
+    Q(3, 1650, "Giant Islander [Lv. 1650]",      2, "AmazonQuest2",        "Giant Islander",      V(5446.88, 601.63, 749.46))
+    Q(3, 1700, "Marine Commodore [Lv. 1700]",    1, "MarineTreeIsland",    "Marine Commodore",    V(2180.54, 27.82, -6741.55))
+    Q(3, 1725, "Marine Rear Admiral [Lv. 1725]", 2, "MarineTreeIsland",    "Marine Rear Admiral", V(2179.99, 28.73, -6740.06))
+    Q(3, 1775, "Fishman Raider [Lv. 1775]",      1, "DeepForestIsland3",   "Fishman Raider",      V(-10581.66, 330.87, -8761.19))
+    Q(3, 1800, "Fishman Captain [Lv. 1800]",     2, "DeepForestIsland3",   "Fishman Captain",     V(-10581.66, 330.87, -8761.19))
+    Q(3, 1825, "Forest Pirate [Lv. 1825]",       1, "DeepForestIsland",    "Forest Pirate",       V(-13234.04, 331.49, -7625.40))
+    Q(3, 1850, "Mythological Pirate [Lv. 1850]", 2, "DeepForestIsland",    "Mythological Pirate", V(-13234.04, 331.49, -7625.40))
+    Q(3, 1900, "Jungle Pirate [Lv. 1900]",       1, "DeepForestIsland2",   "Jungle Pirate",       V(-12680.38, 389.97, -9902.02))
+    Q(3, 1925, "Musketeer Pirate [Lv. 1925]",    2, "DeepForestIsland2",   "Musketeer Pirate",    V(-12680.38, 389.97, -9902.02))
+    Q(3, 1975, "Reborn Skeleton [Lv. 1975]",     1, "HauntedQuest1",       "Reborn Skeleton",     V(-9479.22, 141.22, 5566.09))
+    Q(3, 2000, "Living Zombie [Lv. 2000]",       2, "HauntedQuest1",       "Living Zombie",       V(-9479.22, 141.22, 5566.09))
+    Q(3, 2025, "Demonic Soul [Lv. 2025]",        1, "HauntedQuest2",       "Demonic Soul",        V(-9516.99, 172.02, 6078.47))
+    Q(3, 2050, "Posessed Mummy [Lv. 2050]",      2, "HauntedQuest2",       "Posessed Mummy",      V(-9516.99, 172.02, 6078.47))
+    Q(3, 2075, "Peanut Scout [Lv. 2075]",        1, "NutsIslandQuest",     "Peanut Scout",        V(-2104.39, 38.10, -10194.22))
+    Q(3, 2100, "Peanut President [Lv. 2100]",    2, "NutsIslandQuest",     "Peanut President",    V(-2104.39, 38.10, -10194.22))
+    Q(3, 2125, "Ice Cream Chef [Lv. 2125]",      1, "IceCreamIslandQuest", "Ice Cream Chef",      V(-820.65, 65.82, -10965.80))
+    Q(3, 2150, "Ice Cream Commander [Lv. 2150]", 2, "IceCreamIslandQuest", "Ice Cream Commander", V(-820.65, 65.82, -10965.80))
+    Q(3, 2200, "Cookie Crafter [Lv. 2200]",      1, "CakeQuest1",          "Cookie Crafter",      V(-2021.32, 37.80, -12028.73))
+    Q(3, 2225, "Cake Guard [Lv. 2225]",          2, "CakeQuest1",          "Cake Guard",          V(-2021.32, 37.80, -12028.73))
+    Q(3, 2250, "Baking Staff [Lv. 2250]",        1, "CakeQuest2",          "Baking Staff",        V(-1927.92, 37.80, -12842.54))
+    Q(3, 2275, "Head Baker [Lv. 2275]",          2, "CakeQuest2",          "Head Baker",          V(-1927.92, 37.80, -12842.54))
+    Q(3, 2300, "Cocoa Warrior [Lv. 2300]",         1, "ChocQuest1",  "Cocoa Warrior",         V(235, 25, -12199))
+    Q(3, 2325, "Chocolate Bar Battler [Lv. 2325]", 2, "ChocQuest1",  "Chocolate Bar Battler", V(235, 25, -12199))
+    Q(3, 2350, "Sweet Thief [Lv. 2350]",           1, "ChocQuest2",  "Sweet Thief",           V(150, 25, -12777))
+    Q(3, 2375, "Candy Rebel [Lv. 2375]",           2, "ChocQuest2",  "Candy Rebel",           V(150, 25, -12777))
+    Q(3, 2400, "Candy Pirate [Lv. 2400]",          1, "CandyQuest1", "Candy Pirate",          V(-1148, 14, -14446))
+    Q(3, 2425, "Snow Demon [Lv. 2425]",            2, "CandyQuest1", "Snow Demon",            V(-1148, 14, -14446))
+    Q(3, 2450, "Isle Outlaw [Lv. 2450]",           1, "TikiQuest1",  "Isle Outlaw",           V(-16547, 56, -172))
+    Q(3, 2475, "Island Boy [Lv. 2475]",            2, "TikiQuest1",  "Island Boy",            V(-16547, 56, -172))
+    Q(3, 2500, "Sun-kissed Warrior [Lv. 2500]",    1, "TikiQuest2",  "Sun-kissed Warrior",    V(-16540, 56, 1051))
+    Q(3, 2525, "Isle Champion [Lv. 2525]",         2, "TikiQuest2",  "Isle Champion",         V(-16540, 56, 1051))
+    local marineStart = {
+        Mon = "Trainee", LevelQuest = 1, NameQuest = "MarineQuest",
+        NameMon = "Trainee", CF = CFrame.new(-2708, 25, 2103),
+    }
+    KT.q = {}
+    -- chon quest theo level hien tai, ghi vao KT.q
+    function KT.CheckQuest()
+        local lv = plr.Data.Level.Value
+        local pick
+        if KT.Sea == 1 and lv < 10 and tostring(plr.Team) == "Marines" then
+            pick = marineStart
+        else
+            local lst = data[KT.Sea]
+            pick = lst[1]
+            for _, q in ipairs(lst) do
+                if lv >= q.minLv then pick = q else break end
+            end
+        end
+        local q = KT.q
+        q.Level, q.Mon, q.LevelQuest, q.NameQuest = lv, pick.Mon, pick.LevelQuest, pick.NameQuest
+        q.NameMon, q.CF, q.Ent = pick.NameMon, pick.CF, pick.Ent
+    end
+    KT.CheckQuest()
+end
+print("[Ktion] Phan 2 OK - du lieu quest")
+--[[ KTION HUB v2 | PHAN 3/4 - DONG CO FAM
+     Bay, danh nhanh, gom quai, nhan quest, doi quai, chest, nhat fruit ]]
+do
+    local plr          = game:GetService("Players").LocalPlayer
+    local RS           = game:GetService("ReplicatedStorage")
+    local TweenService = game:GetService("TweenService")
+    local RunService   = game:GetService("RunService")
+    local VU           = game:GetService("VirtualUser")
+    local F            = KT.flags
+    KT.statusText = "dang tat"
+    local function status(s) KT.statusText = s end
+    KT.status = status
+    local function getRoot()
+        return plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+    end
+    local function alive()
+        local h = plr.Character and plr.Character:FindFirstChild("Humanoid")
+        return h ~= nil and h.Health > 0
+    end
+    -- dang o che do nao can bay / xuyen vat the
+    function KT.farming()
+        return F.FarmLevel or F.FarmNearest or F.FarmBone or F.FarmEcto or F.FarmChest or F.FruitTP or false
+    end
+    function KT.moving()
+        return KT.farming() or KT.tpActive or false
+    end
+    -- BAY / DICH CHUYEN
+    local curTween
+    function KT.StopTween()
+        if curTween then curTween:Cancel() curTween = nil end
+        local root = getRoot()
+        local bc = root and root:FindFirstChild("KtClip")
+        if bc then bc:Destroy() end
+    end
+    -- force = true: bay du khong o che do fam (dung cho nut Teleport)
+    function KT.topos(Pos, force)
+        if not force and not KT.farming() then return end
+        local root = getRoot()
+        local hum = plr.Character and plr.Character:FindFirstChild("Humanoid")
+        if not root or not hum then return end
+        if hum.Sit then hum.Sit = false end
+        if curTween then curTween:Cancel() curTween = nil end
+        local dist = (Pos.Position - root.Position).Magnitude
+        if dist <= 250 then
+            root.CFrame = Pos
+        else
+            local speed = F.speed or 200
+            curTween = TweenService:Create(root, TweenInfo.new(dist / speed, Enum.EasingStyle.Linear), {CFrame = Pos})
+            curTween:Play()
+        end
+    end
+    -- giu nguoi tren khong
+    task.spawn(function()
+        while task.wait() do
+            pcall(function()
+                if KT.moving() then
+                    local root = getRoot()
+                    if root and not root:FindFirstChild("KtClip") then
+                        local bv = Instance.new("BodyVelocity")
+                        bv.Name = "KtClip"
+                        bv.MaxForce = Vector3.new(100000, 100000, 100000)
+                        bv.Velocity = Vector3.new(0, 0, 0)
+                        bv.Parent = root
+                    end
+                end
+            end)
+        end
+    end)
+    -- xuyen vat the khi bay
+    RunService.Stepped:Connect(function()
+        if KT.moving() and plr.Character then
+            for _, v in ipairs(plr.Character:GetDescendants()) do
+                if v:IsA("BasePart") then v.CanCollide = false end
+            end
+        end
+    end)
+    -- chong AFK
+    plr.Idled:Connect(function()
+        VU:Button2Down(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+        task.wait(1)
+        VU:Button2Up(Vector2.new(0, 0), workspace.CurrentCamera.CFrame)
+    end)
+    -- dat diem hoi sinh
+    task.spawn(function()
+        while task.wait(3) do
+            if F.AutoSpawn and alive() then KT.Fire("SetSpawnPoint") end
+        end
+    end)
+    -- VU KHI / HAKI
+    local function equipTool()
+        local tip = F.farmTool or "Melee"
+        local c = plr.Character
+        if not c then return end
+        local cur = c:FindFirstChildOfClass("Tool")
+        if cur and cur.ToolTip == tip then return end
+        local hum = c:FindFirstChild("Humanoid")
+        for _, t in ipairs(plr.Backpack:GetChildren()) do
+            if t:IsA("Tool") and t.ToolTip == tip and hum then
+                hum:EquipTool(t)
+                return
+            end
+        end
+    end
+    local function autoHaki()
+        if F.AutoHaki and plr.Character and not plr.Character:FindFirstChild("HasBuso") then
+            KT.Fire("Buso")
+        end
+    end
+    -- DANH NHANH (RegisterAttack + RegisterHit)
+    local Net
+    pcall(function()
+        local m = RS:WaitForChild("Modules", 10)
+        Net = m and m:WaitForChild("Net", 10)
+    end)
+    local REAttack = Net and (Net:FindFirstChild("RE/RegisterAttack") or Net:FindFirstChild("RegisterAttack"))
+    local REHit    = Net and (Net:FindFirstChild("RE/RegisterHit") or Net:FindFirstChild("RegisterHit"))
+    local hasNet   = REAttack ~= nil and REHit ~= nil
+    local hits     = 0
+    if not hasNet then
+        warn("[Ktion] Khong thay RegisterAttack/RegisterHit - se danh bang cach bam nut thuong.")
+    end
+    local function attackNearby()
+        local c = plr.Character
+        if not hasNet or not c or not c:FindFirstChildOfClass("Tool") then return end
+        local pos = c:GetPivot().Position
+        local lst, firstHead = {}, nil
+        for _, e in ipairs(workspace.Enemies:GetChildren()) do
+            local hum = e:FindFirstChildOfClass("Humanoid")
+            local head = e:FindFirstChild("Head")
+            if hum and hum.Health > 0 and head and (head.Position - pos).Magnitude <= 60 then
+                lst[#lst + 1] = {e, head}
+                firstHead = firstHead or head
+            end
+        end
+        if firstHead then
+            REAttack:FireServer(1e-9)
+            REHit:FireServer(firstHead, lst)
+            hits = hits + 1
+        end
+    end
+    task.spawn(function()
+        while task.wait(0.05) do
+            if F.FastAttack and KT.farming() and hasNet then pcall(attackNearby) end
+        end
+    end)
+    -- GOM QUAI (bo qua quai bi khoa)
+    local blocked = setmetatable({}, {__mode = "k"})
+    local switches = 0
+    local matchFn, posMon, magnet = nil, nil, false
+    local function isBlocked(v)
+        local t = blocked[v]
+        if t and t > tick() then return true end
+        blocked[v] = nil
+        return false
+    end
+    local function simRadius()
+        pcall(function() sethiddenproperty(plr, "SimulationRadius", math.huge) end)
+    end
+    task.spawn(function()
+        while task.wait() do
+            pcall(function()
+                if F.Bring and KT.farming() and magnet and posMon and matchFn then
+                    local root = getRoot()
+                    if not root then return end
+                    local range = F.bringRange or 275
+                    for _, v in pairs(workspace.Enemies:GetChildren()) do
+                        local hum = v:FindFirstChild("Humanoid")
+                        local hrp = v:FindFirstChild("HumanoidRootPart")
+                        if hum and hrp and hum.Health > 0 and matchFn(v) and not isBlocked(v)
+                            and (hrp.Position - root.Position).Magnitude <= range then
+                            hrp.CFrame = posMon
+                            hum:ChangeState(14)
+                            hrp.CanCollide = false
+                            if v:FindFirstChild("Head") then v.Head.CanCollide = false end
+                            local an = hum:FindFirstChild("Animator")
+                            if an then an:Destroy() end
+                            simRadius()
+                        end
+                    end
+                end
+            end)
+        end
+    end)
+    -- DOC QUEST THEO CHU TREN MAN HINH: "Defeat 6 Monkeys (0/6)"
+    local qLabel, lastScan, assumedUntil = nil, 0, 0
+    local function cleanText(t)
+        return (t:gsub("<[^>]+>", ""))
+    end
+    local function looksLikeQuest(t)
+        t = cleanText(t)
+        return t:lower():find("defeat", 1, true) ~= nil and t:find("%(%d+%s*/%s*%d+%)") ~= nil
+    end
+    local function chainVisible(obj)
+        local pg = plr:FindFirstChild("PlayerGui")
+        local cur = obj
+        while cur and cur ~= pg do
+            if cur:IsA("GuiObject") and not cur.Visible then return false end
+            if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+            cur = cur.Parent
+        end
+        return cur == pg
+    end
+    local function questState()
+        local pg = plr:FindFirstChild("PlayerGui")
+        if not pg then return false, "" end
+        if qLabel and qLabel.Parent then
+            local ok, t = pcall(function() return qLabel.Text end)
+            if ok and looksLikeQuest(t) and chainVisible(qLabel) then
+                return true, cleanText(t)
+            end
+        end
+        qLabel = nil
+        if tick() - lastScan < 0.5 then return false, "" end
+        lastScan = tick()
+        for _, d in ipairs(pg:GetDescendants()) do
+            if d:IsA("TextLabel") or d:IsA("TextButton") then
+                local t = d.Text
+                if t ~= "" and looksLikeQuest(t) and chainVisible(d) then
+                    qLabel = d
+                    return true, cleanText(t)
+                end
+            end
+        end
+        return false, ""
+    end
+    local function questActive()
+        local a, t = questState()
+        if a then
+            assumedUntil = 0
+            return true, t
+        end
+        if tick() < assumedUntil then return true, "" end
+        return false, ""
+    end
+    local function titleHas(title, nm)
+        local key = nm:sub(1, math.max(3, #nm - 2)):lower()
+        return string.find(title:lower(), key, 1, true) ~= nil
+    end
+    -- TIM QUAI / DANH QUAI
+    local function pickTarget(match, root)
+        local target, best = nil, math.huge
+        for _, v in pairs(workspace.Enemies:GetChildren()) do
+            local hum = v:FindFirstChild("Humanoid")
+            local hrp = v:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 and match(v) and not isBlocked(v) then
+                local d = (hrp.Position - root.Position).Magnitude
+                if d < best then
+                    best = d
+                    target = v
+                end
+            end
+        end
+        return target
+    end
+    -- diem spawn gan nhat co ten chua mot trong cac ten quai
+    local function nearestSpawn(names)
+        local root = getRoot()
+        local wo = workspace:FindFirstChild("_WorldOrigin")
+        local folder = wo and wo:FindFirstChild("EnemySpawns")
+        if not root or not folder or not names then return nil end
+        local best, bd = nil, math.huge
+        for _, p in ipairs(folder:GetChildren()) do
+            if p:IsA("BasePart") then
+                for _, nm in ipairs(names) do
+                    if string.find(p.Name, nm, 1, true) then
+                        local d = (p.Position - root.Position).Magnitude
+                        if d < bd then best, bd = p, d end
+                        break
+                    end
+                end
+            end
+        end
+        return best
+    end
+    local function fight(target, match, valid)
+        local lastHp = target.Humanoid.Health
+        local lastChange = tick()
+        matchFn = match
+        repeat
+            task.wait()
+            local hrp = target:FindFirstChild("HumanoidRootPart")
+            local hum = target:FindFirstChild("Humanoid")
+            if not hrp or not hum then break end
+            local tool = plr.Character and plr.Character:FindFirstChildOfClass("Tool")
+            status("danh " .. target.Name .. " | " .. (tool and tool.Name or "chua cam vu khi")
+                .. " | hit " .. hits .. " | doi " .. switches)
+            equipTool()
+            autoHaki()
+            posMon = hrp.CFrame
+            KT.topos(posMon * CFrame.new(0, F.height or 35, 0))
+            hrp.CanCollide = false
+            hum.WalkSpeed = 0
+            if target:FindFirstChild("Head") then target.Head.CanCollide = false end
+            magnet = true
+            if not (F.FastAttack and hasNet) then
+                VU:CaptureController()
+                VU:Button1Down(Vector2.new(1280, 672))
+            end
+            -- mau khong giam 5 giay -> doi quai khac
+            if hum.Health < lastHp then
+                lastHp = hum.Health
+                lastChange = tick()
+            elseif tick() - lastChange > 5 then
+                blocked[target] = tick() + 15
+                switches = switches + 1
+                break
+            end
+        until not KT.farming() or not alive() or hum.Health <= 0 or not target.Parent or not valid()
+    end
+    -- fam khong can quest: nearest / bone / ecto
+    local function freeStep(root, match, spawnNames, label)
+        local target = pickTarget(match, root)
+        if target then
+            fight(target, match, function() return true end)
+        else
+            magnet = false
+            status("tim quai: " .. label .. " | doi " .. switches)
+            local sp = nearestSpawn(spawnNames)
+            if sp then
+                KT.topos(sp.CFrame * CFrame.new(0, F.height or 35, 0))
+            elseif posMon then
+                KT.topos(posMon * CFrame.new(0, F.height or 35, 0))
+            end
+        end
+    end
+    -- fam level co quest
+    local function levelStep(root)
+        KT.CheckQuest()
+        local q = KT.q
+        local function match(v) return v.Name == q.NameMon or v.Name == q.Mon end
+        if q.Ent and (q.CF.Position - root.Position).Magnitude > 10000 then
+            status("vao dao dac biet")
+            KT.Fire("requestEntrance", q.Ent)
+            task.wait(1)
+            return
+        end
+        local active, title = questActive()
+        if active and title ~= "" and not titleHas(title, q.NameMon) then
+            magnet = false
+            status("bo quest sai: " .. title)
+            KT.Fire("AbandonQuest")
+            qLabel = nil
+            task.wait(0.5)
+            return
+        end
+        if not active then
+            magnet = false
+            status("bay toi NPC quest")
+            repeat
+                task.wait()
+                KT.topos(q.CF)
+                root = getRoot()
+            until not F.FarmLevel or not root or (q.CF.Position - root.Position).Magnitude <= 3
+            if not F.FarmLevel or not root then return end
+            status("nhan " .. tostring(q.NameQuest) .. " #" .. tostring(q.LevelQuest))
+            task.wait(1.2)
+            KT.Fire("StartQuest", q.NameQuest, q.LevelQuest)
+            local t = 0
+            while not questState() and t < 3 and F.FarmLevel do
+                task.wait(0.2)
+                t = t + 0.2
+            end
+            if not questState() then
+                assumedUntil = tick() + 45
+                status("khong doc duoc chu quest - gia dinh da nhan")
+            end
+            return
+        end
+        local target = pickTarget(match, root)
+        if target then
+            fight(target, match, questActive)
+        else
+            magnet = false
+            status("tim quai: " .. tostring(q.NameMon) .. " | doi " .. switches)
+            local spawned = RS:FindFirstChild(q.NameMon) or RS:FindFirstChild(q.Mon)
+            local sp = nearestSpawn({q.NameMon})
+            if spawned and spawned:FindFirstChild("HumanoidRootPart") then
+                KT.topos(spawned.HumanoidRootPart.CFrame * CFrame.new(0, F.height or 35, 0))
+            elseif sp then
+                KT.topos(sp.CFrame * CFrame.new(0, F.height or 35, 0))
+            elseif posMon then
+                KT.topos(posMon * CFrame.new(0, F.height or 35, 0))
+            end
+        end
+    end
+    local boneNames = {"Reborn Skeleton", "Living Zombie", "Demonic Soul", "Posessed Mummy"}
+    local ectoNames = {"Ship Deckhand", "Ship Engineer", "Ship Steward", "Ship Officer"}
+    local function inList(lst, name)
+        for _, n in ipairs(lst) do
+            if string.find(name, n, 1, true) then return true end
+        end
+        return false
+    end
+    -- vong lap chinh
+    task.spawn(function()
+        while task.wait() do
+            if F.FarmLevel or F.FarmNearest or F.FarmBone or F.FarmEcto then
+                local ok, err = pcall(function()
+                    local root = getRoot()
+                    if not root or not alive() then status("cho hoi sinh") return end
+                    if F.FarmLevel then
+                        levelStep(root)
+                    elseif F.FarmBone then
+                        freeStep(root, function(v) return inList(boneNames, v.Name) end, boneNames, "Bone")
+                    elseif F.FarmEcto then
+                        freeStep(root, function(v) return inList(ectoNames, v.Name) end, ectoNames, "Ectoplasm")
+                    else
+                        freeStep(root, function() return true end, nil, "quai gan nhat")
+                    end
+                end)
+                if not ok then
+                    status("LOI: " .. tostring(err))
+                    warn("[Ktion] " .. tostring(err))
+                    task.wait(1)
+                end
+            elseif not KT.moving() then
+                magnet = false
+                status("dang tat")
+            end
+        end
+    end)
+    -- CHEST (tween toi ruong gan nhat)
+    task.spawn(function()
+        while task.wait() do
+            if F.FarmChest then
+                pcall(function()
+                    local root = getRoot()
+                    if not root or not alive() then return end
+                    local best, bd = nil, math.huge
+                    for _, c in ipairs(workspace:GetChildren()) do
+                        if c:IsA("BasePart") and c.Transparency < 1
+                            and (c.Name == "Chest1" or c.Name == "Chest2" or c.Name == "Chest3") then
+                            local d = (c.Position - root.Position).Magnitude
+                            if d < bd then best, bd = c, d end
+                        end
+                    end
+                    if best then
+                        status("bay toi ruong")
+                        KT.topos(best.CFrame)
+                    else
+                        status("khong thay ruong")
+                        task.wait(0.5)
+                    end
+                end)
+            end
+        end
+    end)
+    -- BAY TOI FRUIT GAN NHAT
+    function KT.NearestFruit()
+        local root = getRoot()
+        if not root then return nil end
+        local best, bd = nil, math.huge
+        for _, f in ipairs(workspace:GetChildren()) do
+            if f:IsA("Tool") and f:FindFirstChild("Handle") and string.find(f.Name, "Fruit", 1, true) then
+                local d = (f.Handle.Position - root.Position).Magnitude
+                if d < bd then best, bd = f, d end
+            end
+        end
+        return best
+    end
+    task.spawn(function()
+        while task.wait() do
+            if F.FruitTP then
+                pcall(function()
+                    local f = KT.NearestFruit()
+                    if f then
+                        status("bay toi " .. f.Name)
+                        KT.topos(f.Handle.CFrame)
+                    else
+                        status("khong co fruit tren map")
+                        task.wait(1)
+                    end
+                end)
+            end
+        end
+    end)
+    -- bay toi 1 vi tri roi dung (nut Teleport)
+    function KT.TweenTo(cf)
+        KT.tpActive = true
+        local started = tick()
+        repeat
+            task.wait()
+            KT.topos(cf, true)
+            local root = getRoot()
+        until not KT.tpActive or not root or (cf.Position - root.Position).Magnitude < 8 or tick() - started > 120
+        KT.tpActive = false
+        KT.StopTween()
+    end
+    function KT.CancelTween()
+        KT.tpActive = false
+        KT.StopTween()
+    end
+end
+print("[Ktion] Phan 3 OK - dong co fam")
+--[[ KTION HUB v2 | PHAN 4/4 - CAC TAB
+     FAM LV, STATS, SHOP, DICH CHUYEN, FRUIT, ESP, MISC ]]
+do
+    local plr      = game:GetService("Players").LocalPlayer
+    local Players  = game:GetService("Players")
+    local RS       = game:GetService("ReplicatedStorage")
+    local Lighting = game:GetService("Lighting")
+    local TS       = game:GetService("TeleportService")
+    local HttpSvc  = game:GetService("HttpService")
+    local F        = KT.flags
+    -- bat mot che do fam thi tat cac che do khac; tat het thi dung bay
+    local farmModes = {"FarmLevel", "FarmNearest", "FarmBone", "FarmEcto", "FarmChest", "FruitTP"}
+    local function exclusive(me)
+        return function(on)
+            if on then
+                for _, f in ipairs(farmModes) do
+                    if f ~= me and KT.setters[f] then KT.setters[f](false, true) end
+                end
+            elseif not KT.farming() then
+                KT.StopTween()
+            end
+        end
+    end
+    -- TAB: FAM LV
+    local tFarm = KT.Tab("FAM LV")
+    local statusLbl = KT.Label(tFarm, "Trang thai: dang tat")
+    task.spawn(function()
+        while task.wait(0.5) do
+            pcall(function()
+                KT.CheckQuest()
+                statusLbl.Text = "Lv " .. plr.Data.Level.Value .. " - " .. tostring(KT.q.NameMon)
+                    .. "\n" .. tostring(KT.statusText)
+            end)
+        end
+    end)
+    KT.Section(tFarm, "Co ban")
+    KT.Toggle(tFarm, "GOM QUAI", "Bring", true)
+    KT.Toggle(tFarm, "DANH NHANH", "FastAttack", true)
+    KT.Toggle(tFarm, "FAM LEVEL", "FarmLevel", false, exclusive("FarmLevel"))
+    KT.Toggle(tFarm, "FAM QUAI GAN NHAT", "FarmNearest", false, exclusive("FarmNearest"))
+    if KT.Sea == 3 then
+        KT.Toggle(tFarm, "FAM XUONG (BONE)", "FarmBone", false, exclusive("FarmBone"))
+    end
+    if KT.Sea == 2 then
+        KT.Toggle(tFarm, "FAM ECTOPLASM", "FarmEcto", false, exclusive("FarmEcto"))
+    end
+    KT.Toggle(tFarm, "FAM RUONG (CHEST)", "FarmChest", false, exclusive("FarmChest"))
+    KT.Section(tFarm, "Cai dat")
+    KT.Dropdown(tFarm, "Vu khi fam", "farmTool", {"Melee", "Sword", "Gun", "Blox Fruit"}, "Melee")
+    KT.Toggle(tFarm, "TU BAT HAKI", "AutoHaki", true)
+    KT.Toggle(tFarm, "DAT DIEM HOI SINH", "AutoSpawn", true)
+    KT.Stepper(tFarm, "Do cao bay", "height", 10, 60, 5, 35)
+    KT.Stepper(tFarm, "Toc do bay", "speed", 50, 300, 10, 200)
+    KT.Stepper(tFarm, "Khoang cach gom", "bringRange", 100, 500, 25, 275)
+    -- TAB: STATS
+    local tStats = KT.Tab("STATS")
+    KT.Toggle(tStats, "AUTO CONG DIEM", "AutoStats", false)
+    KT.Stepper(tStats, "Diem moi lan", "statPoints", 1, 100, 1, 3)
+    KT.Section(tStats, "Chon chi so")
+    KT.Toggle(tStats, "Melee", "StatMelee", true)
+    KT.Toggle(tStats, "Defense", "StatDefense", false)
+    KT.Toggle(tStats, "Sword", "StatSword", false)
+    KT.Toggle(tStats, "Gun", "StatGun", false)
+    KT.Toggle(tStats, "Demon Fruit", "StatFruit", false)
+    task.spawn(function()
+        local map = {
+            {"StatMelee", "Melee"}, {"StatDefense", "Defense"}, {"StatSword", "Sword"},
+            {"StatGun", "Gun"}, {"StatFruit", "Demon Fruit"},
+        }
+        while task.wait(0.5) do
+            if F.AutoStats then
+                pcall(function()
+                    for _, m in ipairs(map) do
+                        local pts = plr.Data.Points.Value
+                        if F[m[1]] and pts >= 1 then
+                            KT.Fire("AddPoint", m[2], math.clamp(F.statPoints or 1, 1, pts))
+                        end
+                    end
+                end)
+            end
+        end
+    end)
+    -- TAB: SHOP
+    local tShop = KT.Tab("SHOP")
+    local function buyBtn(label, ...)
+        local args = table.pack(...)
+        KT.Button(tShop, label, function()
+            KT.Fire(table.unpack(args, 1, args.n))
+            KT.Notify("Da gui lenh: " .. label)
+        end)
+    end
+    KT.Section(tShop, "Vo thuat")
+    for _, s in ipairs({
+        {"Black Leg", "BuyBlackLeg"}, {"Electro", "BuyElectro"}, {"Fishman Karate", "BuyFishmanKarate"},
+        {"Superhuman", "BuySuperhuman"}, {"Death Step", "BuyDeathStep"}, {"Sharkman Karate", "BuySharkmanKarate"},
+        {"Electric Claw", "BuyElectricClaw"}, {"Dragon Talon", "BuyDragonTalon"},
+        {"GodHuman", "BuyGodhuman"}, {"Sanguine Art", "BuySanguineArt"},
+    }) do
+        buyBtn("Mua " .. s[1], s[2])
+    end
+    KT.Button(tShop, "Mua Dragon Claw", function()
+        KT.Fire("BlackbeardReward", "DragonClaw", "1")
+        KT.Fire("BlackbeardReward", "DragonClaw", "2")
+        KT.Notify("Da gui lenh: Dragon Claw")
+    end)
+    KT.Section(tShop, "Ky nang (Ability)")
+    for _, n in ipairs({"Geppo", "Buso", "Soru"}) do
+        buyBtn("Mua " .. n, "BuyHaki", n)
+    end
+    KT.Section(tShop, "Kiem")
+    for _, n in ipairs({
+        "Katana", "Cutlass", "Dual Katana", "Iron Mace", "Triple Katana",
+        "Pipe", "Dual-Headed Blade", "Soul Cane", "Bisento",
+    }) do
+        buyBtn("Mua " .. n, "BuyItem", n)
+    end
+    KT.Section(tShop, "Sung")
+    for _, n in ipairs({
+        "Musket", "Slingshot", "Flintlock", "Refined Slingshot", "Refined Flintlock", "Cannon",
+    }) do
+        buyBtn("Mua " .. n, "BuyItem", n)
+    end
+    KT.Button(tShop, "Mua Kabucha", function()
+        KT.Fire("BlackbeardReward", "Slingshot", "1")
+        KT.Fire("BlackbeardReward", "Slingshot", "2")
+        KT.Notify("Da gui lenh: Kabucha")
+    end)
+    KT.Section(tShop, "Phu kien")
+    for _, n in ipairs({"Black Cape", "Swordsman Hat", "Tomoe Ring"}) do
+        buyBtn("Mua " .. n, "BuyItem", n)
+    end
+    KT.Section(tShop, "Fragment / Toc")
+    KT.Button(tShop, "Doi toc (Race Reroll)", function()
+        KT.Fire("BlackbeardReward", "Reroll", "1")
+        KT.Fire("BlackbeardReward", "Reroll", "2")
+        KT.Notify("Da gui lenh: doi toc")
+    end)
+    KT.Button(tShop, "Reset diem Stats", function()
+        KT.Fire("BlackbeardReward", "Refund", "1")
+        KT.Fire("BlackbeardReward", "Refund", "2")
+        KT.Notify("Da gui lenh: reset stats")
+    end)
+    buyBtn("Toc Ghoul", "Ectoplasm", "Change", 4)
+    buyBtn("Toc Cyborg", "CyborgTrainer", "Buy")
+    -- TAB: DICH CHUYEN
+    local tTp = KT.Tab("DICH CHUYEN")
+    KT.Section(tTp, "Chuyen Sea")
+    KT.Button(tTp, "Qua Sea 1", function() KT.Fire("TravelMain") end)
+    KT.Button(tTp, "Qua Sea 2", function() KT.Fire("TravelDressrosa") end)
+    KT.Button(tTp, "Qua Sea 3", function() KT.Fire("TravelZou") end)
+    local C = CFrame.new
+    local islands = {
+        [1] = {
+            {"Windmill", C(889, 17, 1434)}, {"Marine Start", C(-2728, 25, 2056)},
+            {"Middle Town", C(-688, 15, 1585)}, {"Jungle", C(-1614, 37, 146)},
+            {"Pirate Village", C(-1173, 45, 3837)}, {"Desert", C(894, 6, 4392)},
+            {"Snow Island", C(1298, 87, -1344)}, {"Marine Fortress", C(-4810, 21, 4359)},
+            {"Colosseum", C(-1535, 7, -3014)}, {"Sky Island 1", C(-4814, 718, -2551)},
+            {"Sky Island 2", C(-4652, 873, -1754)}, {"Sky Island 3", C(-7895, 5547, -380)},
+            {"Prison", C(4870, 6, 736)}, {"Magma Village", C(-5290, 9, 8349)},
+            {"Under Water", C(61164, 5, 1820)}, {"Fountain City", C(5259, 37, 4050)},
+        },
+        [2] = {
+            {"The Cafe", C(-382, 73, 290)}, {"First Spot", C(-11, 29, 2771)},
+            {"Dark Area", C(3494, 13, -3259)}, {"Flamingo Mansion", C(-317, 331, 597)},
+            {"Flamingo Room", C(2285, 15, 905)}, {"Green Zone", C(-2258, 73, -2696)},
+            {"Zombie Island", C(-5552, 194, -776)}, {"Two Snow Mountain", C(752, 408, -5277)},
+            {"Punk Hazard", C(-5897, 18, -5096)}, {"Cursed Ship", C(919, 125, 32869)},
+            {"Ice Castle", C(5505, 40, -6178)}, {"Forgotten Island", C(-3050, 240, -10178)},
+            {"Usopp Island", C(4816, 8, 2863)},
+        },
+        [3] = {
+            {"Mansion", C(-12471, 374, -7551)}, {"Port Town", C(-334, 7, 5300)},
+            {"Castle On The Sea", C(-5073, 315, -3153)}, {"Hydra Island", C(5756, 610, -282)},
+            {"Great Tree", C(2681, 1682, -7190)}, {"Floating Turtle", C(-12528, 332, -8658)},
+            {"Haunted Castle", C(-9517, 142, 5528)}, {"Ice Cream Island", C(-902, 79, -10988)},
+            {"Peanut Island", C(-2062, 50, -10232)}, {"Cake Island", C(-1897, 14, -11576)},
+            {"Candy Cane Island", C(-1038, 10, -14076)}, {"Tiki Outpost", C(-16224, 9, 439)},
+        },
+    }
+    local islandList = islands[KT.Sea] or {}
+    local islandNames = {}
+    for _, i in ipairs(islandList) do islandNames[#islandNames + 1] = i[1] end
+    KT.Section(tTp, "Dao (Sea hien tai)")
+    KT.Dropdown(tTp, "Chon dao", "island", islandNames, islandNames[1])
+    KT.Button(tTp, "BAY TOI DAO DA CHON", function()
+        for _, i in ipairs(islandList) do
+            if i[1] == F.island then
+                KT.Notify("Dang bay toi " .. i[1])
+                KT.TweenTo(i[2])
+                return
+            end
+        end
+    end)
+    KT.Button(tTp, "DUNG BAY", function() KT.CancelTween() end)
+    if KT.Sea == 3 then
+        KT.Section(tTp, "Race V4")
+        KT.Button(tTp, "Toi Temple of Time", function()
+            for _ = 1, 5 do
+                task.wait()
+                if plr.Character then plr.Character:SetPrimaryPartCFrame(C(28286, 14897, 103)) end
+            end
+        end)
+    end
+    -- TAB: FRUIT
+    local tFruit = KT.Tab("FRUIT")
+    KT.Toggle(tFruit, "AUTO CAT FRUIT VAO KHO", "AutoStore", false, function(on)
+        if not on then return end
+        local black = {}
+        task.spawn(function()
+            while F.AutoStore do
+                pcall(function()
+                    local function try(tool)
+                        if tool:IsA("Tool") and tool:FindFirstChild("Fruit") and not black[tool.Name] then
+                            local base = tool.Name:gsub(" Fruit$", "")
+                            local id = (base ~= tool.Name) and (base .. "-" .. base) or tool.Name
+                            if KT.Fire("StoreFruit", id, tool) ~= true then
+                                black[tool.Name] = true
+                            end
+                        end
+                    end
+                    if plr.Character then
+                        for _, t in ipairs(plr.Character:GetChildren()) do try(t) end
+                    end
+                    for _, t in ipairs(plr.Backpack:GetChildren()) do try(t) end
+                end)
+                task.wait(1)
+            end
+        end)
+    end)
+    KT.Toggle(tFruit, "BAY TOI FRUIT GAN NHAT", "FruitTP", false, exclusive("FruitTP"))
+    KT.Toggle(tFruit, "AUTO MUA FRUIT NGAU NHIEN", "AutoRandom", false, function(on)
+        if not on then return end
+        task.spawn(function()
+            while F.AutoRandom do
+                KT.Fire("Cousin", "Buy")
+                task.wait(1)
+            end
+        end)
+    end)
+    KT.Button(tFruit, "Mo Shop Devil Fruit", function()
+        KT.Fire("GetFruits")
+        plr.PlayerGui.Main.FruitShop.Visible = true
+    end)
+    -- TAB: ESP
+    local tEsp = KT.Tab("ESP")
+    local function startESP(flag, getTargets, color)
+        task.spawn(function()
+            local made = {}
+            while F[flag] do
+                pcall(function()
+                    local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+                    for _, t in ipairs(getTargets()) do
+                        local part, text = t[1], t[2]
+                        if part and part.Parent then
+                            local g = part:FindFirstChild("KtESP")
+                            if not g then
+                                g = Instance.new("BillboardGui")
+                                g.Name = "KtESP"
+                                g.AlwaysOnTop = true
+                                g.Size = UDim2.new(0, 140, 0, 22)
+                                g.StudsOffset = Vector3.new(0, 3, 0)
+                                local l = Instance.new("TextLabel")
+                                l.Name = "L"
+                                l.Size = UDim2.new(1, 0, 1, 0)
+                                l.BackgroundTransparency = 1
+                                l.TextColor3 = color
+                                l.TextStrokeTransparency = 0.4
+                                l.Font = Enum.Font.SourceSansBold
+                                l.TextSize = 14
+                                l.Parent = g
+                                g.Parent = part
+                                made[#made + 1] = g
+                            end
+                            local d = root and math.floor((part.Position - root.Position).Magnitude) or 0
+                            g.L.Text = text .. " [" .. d .. "m]"
+                        end
+                    end
+                end)
+                task.wait(1)
+            end
+            for _, g in ipairs(made) do pcall(function() g:Destroy() end) end
+        end)
+    end
+    KT.Toggle(tEsp, "ESP NGUOI CHOI", "EspPlayers", false, function(on)
+        if not on then return end
+        startESP("EspPlayers", function()
+            local out = {}
+            for _, p in ipairs(Players:GetPlayers()) do
+                local hrp = p ~= plr and p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+                if hrp then out[#out + 1] = {hrp, p.Name} end
+            end
+            return out
+        end, Color3.fromRGB(255, 120, 120))
+    end)
+    KT.Toggle(tEsp, "ESP FRUIT", "EspFruits", false, function(on)
+        if not on then return end
+        startESP("EspFruits", function()
+            local out = {}
+            for _, f in ipairs(workspace:GetChildren()) do
+                if f:IsA("Tool") and f:FindFirstChild("Handle") and string.find(f.Name, "Fruit", 1, true) then
+                    out[#out + 1] = {f.Handle, f.Name}
+                end
+            end
+            return out
+        end, Color3.fromRGB(255, 220, 90))
+    end)
+    KT.Toggle(tEsp, "ESP RUONG", "EspChests", false, function(on)
+        if not on then return end
+        startESP("EspChests", function()
+            local out = {}
+            for _, c in ipairs(workspace:GetChildren()) do
+                if c:IsA("BasePart") and c.Transparency < 1
+                    and (c.Name == "Chest1" or c.Name == "Chest2" or c.Name == "Chest3") then
+                    out[#out + 1] = {c, "Ruong"}
+                end
+            end
+            return out
+        end, Color3.fromRGB(120, 255, 160))
+    end)
+    -- TAB: MISC
+    local tMisc = KT.Tab("MISC")
+    KT.Section(tMisc, "Tai khoan")
+    KT.Button(tMisc, "Nhap tat ca Code", function()
+        local codes = {
+            "NEWTROLL", "KITT_RESET", "Sub2Fer999", "Magicbus", "kittgaming", "SECRET_ADMIN",
+            "EXP_5B", "CONTROL", "UPDATE11", "XMASEXP", "1BILLION", "ShutDownFix2", "UPD14",
+            "STRAWHATMAINE", "TantaiGaming", "Colosseum", "Axiore", "Sub2Daigrock", "Sky Island 3",
+            "Sub2OfficialNoobie", "SUB2NOOBMASTER123", "THEGREATACE", "Fountain City", "BIGNEWS",
+            "FUDD10", "SUB2GAMERROBOT_EXP1", "UPD15", "2BILLION", "UPD16", "3BVISITS",
+            "Starcodeheo", "Bluxxy", "DRAGONABUSE", "Sub2CaptainMaui", "DEVSCOOKING",
+            "Enyu_is_Pro", "JCWK", "fudd10_v2", "Sub2NoobMaster123", "Sub2UncleKizaru",
+        }
+        for _, code in ipairs(codes) do
+            task.spawn(function() pcall(function() RS.Remotes.Redeem:InvokeServer(code) end) end)
+        end
+        KT.Notify("Da nhap " .. #codes .. " code")
+    end)
+    KT.Button(tMisc, "Vao phe Pirates", function() KT.Fire("SetTeam", "Pirates") end)
+    KT.Button(tMisc, "Vao phe Marines", function() KT.Fire("SetTeam", "Marines") end)
+    KT.Section(tMisc, "Menu cua game")
+    KT.Button(tMisc, "Shop Devil Fruit", function()
+        KT.Fire("GetFruits")
+        plr.PlayerGui.Main.FruitShop.Visible = true
+    end)
+    KT.Button(tMisc, "Danh hieu (Titles)", function()
+        KT.Fire("getTitles")
+        plr.PlayerGui.Main.Titles.Visible = true
+    end)
+    KT.Button(tMisc, "Mau Haki", function()
+        plr.PlayerGui.Main.Colors.Visible = true
+    end)
+    KT.Section(tMisc, "Hieu nang")
+    KT.Toggle(tMisc, "AN SO SAT THUONG", "NoDamage", false, function(on)
+        pcall(function() RS.Assets.GUI.DamageCounter.Enabled = not on end)
+    end)
+    KT.Toggle(tMisc, "AN THONG BAO", "NoNotify", false, function(on)
+        pcall(function() plr.PlayerGui.Notifications.Enabled = not on end)
+    end)
+    KT.Toggle(tMisc, "GIAM DO HOA", "LowGfx", false, function(on)
+        pcall(function()
+            Lighting.GlobalShadows = not on
+            settings().Rendering.QualityLevel = on and Enum.QualityLevel.Level01 or Enum.QualityLevel.Automatic
+        end)
+    end)
+    KT.Toggle(tMisc, "DI TREN NUOC", "WalkWater", false, function(on)
+        if not on then return end
+        task.spawn(function()
+            local map = workspace:FindFirstChild("Map")
+            local plane = map and map:FindFirstChild("WaterBase-Plane")
+            if not plane then return end
+            while F.WalkWater do
+                plane.Size = Vector3.new(1000, 113, 1000)
+                task.wait(0.2)
+            end
+            plane.Size = Vector3.new(1000, 80, 1000)
+        end)
+    end)
+    KT.Section(tMisc, "Server")
+    KT.Button(tMisc, "Doi server (Server Hop)", function()
+        local ok, body = pcall(function()
+            return game:HttpGet("https://games.roblox.com/v1/games/" .. game.PlaceId
+                .. "/servers/Public?sortOrder=Asc&limit=100")
+        end)
+        if not ok then
+            KT.Notify("Khong lay duoc danh sach server")
+            return
+        end
+        local data = HttpSvc:JSONDecode(body)
+        for _, s in ipairs(data.data or {}) do
+            if s.playing < s.maxPlayers and s.id ~= game.JobId then
+                KT.Notify("Dang sang server khac...")
+                TS:TeleportToPlaceInstance(game.PlaceId, s.id, plr)
+                return
+            end
+        end
+        KT.Notify("Khong tim thay server con cho")
+    end)
+    KT.Button(tMisc, "Vao lai server (Rejoin)", function()
+        TS:Teleport(game.PlaceId, plr)
+    end)
+    KT.Notify("Ktion Hub v2 da san sang")
+end
+print("[Ktion] Phan 4 OK - tat ca tab da tai")
